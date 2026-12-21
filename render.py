@@ -69,16 +69,11 @@ def layout(plan: Plan, cues, duration):
         if nodes:
             group = nodes[-1]
             elapsed = start-group.start
-            # A clause just before the desired cut can keep its real accent
-            # timestamp while the camera waits for the preceding hold.
-            start = max(start, group.start+3.8)
-            if elapsed < 3 or duration-start < 2.8 or (s.join and elapsed < 8):
+            paired = s.join and s.relation in ("parallel", "turn")
+            if paired and len(group.beats) == 1 and elapsed <= 8:
                 group.beats.append(beat)
-                if len(group.beats) > 3:
-                    # Keep the topic and the strongest supporting ideas. The
-                    # independent caption track still covers every word.
-                    weakest = min(range(1, 4), key=lambda j: group.beats[j].shot.weight)
-                    group.beats.pop(weakest)
+                continue
+            if elapsed < 3.5 or duration-start < 1.2:
                 continue
             options = [steps[s.direction], *steps.values(), (-110, 510), (0, -510)]
             for distance in range(1, len(nodes)+2):
@@ -106,10 +101,7 @@ def camera(nodes, starts, t):
             z = 1 if node.shot.camera != "push" else .93 + .07*ease(t/1.5)
             return node.x, node.y-80, z
         if node.shot.camera == "pull":
-            prev = nodes[index-1]
-            dx, dy = prev.x-node.x, prev.y-node.y
-            fit = min(.92, 720 / (abs(dx)+686), 1010 / (abs(dy)+555))
-            return node.x + dx*.5, node.y + dy*.41, fit
+            return node.x, node.y+60, .94
         if node.shot.camera == "glide":
             drift = ease((t-node.start+.5)/1.6)
             return node.x+mix(-26, 0, drift), node.y+60, .97
@@ -124,6 +116,16 @@ def camera(nodes, starts, t):
     arc = 4*p*(1-p)
     bend = -24 if nodes[i].shot.relation == "turn" else 18
     return mix(x, u, p) + bend*arc, mix(y, v, p), mix(z, w, p)*(1-.06*arc)
+
+
+def overview_camera(nodes):
+    points = [point for node in nodes for point in node.positions()]
+    left = min(x for x, _ in points) - 330
+    right = max(x for x, _ in points) + 330
+    top = min(y for _, y in points) - 380
+    bottom = max(y for _, y in points) + 380
+    z = min(.96, 720/(right-left), 980/(bottom-top))
+    return (left+right)/2, (top+bottom)/2, z
 
 
 def connect(c, a, b, theme, t, opacity):
@@ -207,6 +209,12 @@ class Scene:
     def __init__(self, plan, cues, duration, style, captions):
         self.nodes = layout(plan, cues, duration)
         self.starts = [n.start for n in self.nodes]
+        self.duration = duration
+        self.overview_start = min(
+            max(0, duration-.65),
+            max(self.nodes[-1].start+1.4, duration-2.8),
+        )
+        self.overview = overview_camera(self.nodes)
         self.captions = captions
         self.caption_starts = [caption["start"] for caption in captions]
         self.theme = THEMES[style]
@@ -214,9 +222,15 @@ class Scene:
         self.surface = skia.Surface(self.pixels, skia.ColorType.kBGRA_8888_ColorType)
         self.dots = [skia.Point(x, y) for y in range(-1800, 1872, 36) for x in range(-1080, 1152, 36)]
 
+    def camera_at(self, t):
+        x, y, z = camera(self.nodes, self.starts, t)
+        p = ease((t-self.overview_start)/.9)
+        return tuple(mix(current, target, p)
+                     for current, target in zip((x, y, z), self.overview))
+
     def frame(self, t):
         c = self.surface.getCanvas()
-        x, y, z = camera(self.nodes, self.starts, t)
+        x, y, z = self.camera_at(t)
         bg, grid = self.theme[:2]
         c.clear(0xff000000 | bg)
         c.save()
@@ -236,26 +250,28 @@ class Scene:
         current = max(0, bisect_right(self.starts, t+.65)-1)
         node = self.nodes[current]
         p = transition(node, t) if current else 1
-        for i in range(max(0, current-2), current+1):
-            n = self.nodes[i]
-            opacity = 1
-            if i == current:
-                opacity = ease((p-.1)/.8)
-            elif i == current-2:
-                opacity = 1-p if self.nodes[i+1].shot.camera == "pull" else 0
-            elif node.shot.camera != "pull":
-                opacity = 1-p
-            if not opacity:
-                continue
-            if i and n.shot.camera == "pull" and i >= current-1:
-                connect(c, self.nodes[i-1], n, self.theme, t, 1 if i == current else 1-p)
-            if opacity < 1:
-                bounds = skia.Rect.MakeXYWH(n.x-370, n.y-385, 740, 770)
-                c.saveLayerAlpha(bounds, round(255*opacity))
-            decoration = 1 if i == current else 1-ease(p*2) if i == current-1 else 0
-            cluster(c, n, self.theme, t, i, decoration)
-            if opacity < 1:
-                c.restore()
+        if t >= self.overview_start:
+            visible = [i for i, n in enumerate(self.nodes) if t >= n.start-.5]
+            for i in visible:
+                if i:
+                    connect(c, self.nodes[i-1], self.nodes[i], self.theme, t, 1)
+            for i in visible:
+                cluster(c, self.nodes[i], self.theme, t, i, 1)
+        else:
+            for i in range(max(0, current-1), current+1):
+                n = self.nodes[i]
+                opacity = 1 if i == current else 1-p
+                if not opacity:
+                    continue
+                if i == current and i:
+                    connect(c, self.nodes[i-1], n, self.theme, t, 1)
+                if opacity < 1:
+                    bounds = skia.Rect.MakeXYWH(n.x-370, n.y-385, 740, 770)
+                    c.saveLayerAlpha(bounds, round(255*opacity))
+                decoration = 1 if i == current else 0
+                cluster(c, n, self.theme, t, i, decoration)
+                if opacity < 1:
+                    c.restore()
         c.restore()
         # Screen-space captions must never inherit the camera transform.
         c.drawRect(skia.Rect.MakeLTRB(0, 1470, WIDTH, HEIGHT), paint(bg))

@@ -11,7 +11,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 import app
-from director import Plan, ProductionError, Settings, direct, rehearsal
+from director import Plan, ProductionError, Settings, Shot, direct, rehearsal
 from render import FPS, Scene, camera, layout
 from sample import SAMPLE
 from speech import align
@@ -39,7 +39,7 @@ class DirectionTests(unittest.TestCase):
         self.assertEqual([c["start"] for c in captions], [.1, 2.5])
         nodes = layout(plan, cues, 4.6)
         self.assertEqual(len(nodes), 1)
-        self.assertEqual([b.accent for b in nodes[0].beats], [.9, 2.5])
+        self.assertEqual([b.accent for b in nodes[0].beats], [.9])
 
     def test_full_captions_ignore_camera_and_keyword_boundaries(self):
         text = "先听我说，别急着下结论。再把这个想法写下来，然后用一个具体的例子验证它。" + "每天向前一步"*8
@@ -69,6 +69,28 @@ class DirectionTests(unittest.TestCase):
         self.assertLess(at(4.35)[1], at(5.2)[1])
         self.assertEqual(at(5.2), at(8.9))
         self.assertNotEqual(at(8.9), at(11))
+
+    def test_only_explicit_comparisons_share_a_scene_and_finale_shows_overview(self):
+        shots = [
+            Shot(segment="开篇观点，", focus="开篇", relation="start", direction="down",
+                 mark="circle", icon="idea", camera="push", weight=3, hold=.6),
+            Shot(segment="相关原因，", focus="原因", join=True, relation="cause", direction="down",
+                 mark="arrow", icon="knot", camera="pull", weight=2, hold=.6),
+            Shot(segment="继续推进，", focus="推进", join=True, relation="cause", direction="down",
+                 mark="underline", icon="sprout", camera="pull", weight=2, hold=.6),
+            Shot(segment="另一面。", focus="另一面", join=True, relation="parallel", direction="right",
+                 mark="wave", icon="target", camera="hold", weight=2, hold=.6),
+            Shot(segment="最终结论。", focus="结论", join=True, relation="end", direction="down",
+                 mark="double", icon="plane", camera="pull", weight=3, hold=.7),
+        ]
+        cues = [{"start": t, "accent": t} for t in (.1, 1.5, 4, 4.7, 8)]
+        nodes = layout(Plan(shots=shots), cues, 12)
+        self.assertEqual([[beat.shot.focus for beat in node.beats] for node in nodes],
+                         [["开篇"], ["推进", "另一面"], ["结论"]])
+        scene = Scene(Plan(shots=shots), cues, 12, "paper",
+                      [{"start": 0, "lines": ["示例字幕"]}])
+        self.assertLess(scene.camera_at(11.5)[2], scene.camera_at(9.4)[2])
+        scene.frame(11.5)
 
     def test_rehearsal_preserves_unpunctuated_and_short_phrases(self):
         for text in ["因为坚持，所以改变。", "笔记"*2400, "一、\n先行动，再思考！"]:

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>字映 · AI 动态口播</title>
+  <link rel="icon" href="/static/logo.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header><div class="top wrap">
+    <a class="brand" href="/"><img src="/static/logo.svg" alt="">字映<span>AI 动态口播</span></a>
+    <nav>
+      <a href="/" data-route="/"><i data-icon="studio"></i>创作台</a>
+      <a href="/library" data-route="/library"><i data-icon="library"></i>作品库</a>
+    </nav>
+    <a class="config" href="/settings" data-route="/settings"><i data-icon="gear"></i>模型设置</a>
+  </div></header>
+  <main class="wrap">
+    <section id="studio" hidden>
+      <div class="workspace">
+        <form id="editor" class="card">
+          <fieldset id="inputs">
+            <div class="row">
+              <h2><i data-icon="edit"></i><label for="script">口播文案</label></h2>
+              <button type="button" class="link" id="example"><i data-icon="file"></i>填入示例</button>
+            </div>
+            <div class="writing">
+              <textarea id="script" maxlength="600" required placeholder="写下你的观点或故事，让 AI 导演把它变成动态文字视频…"></textarea>
+              <div class="row meta">
+                <span><i data-icon="clock"></i><span id="estimate"></span></span>
+                <span><span id="chars"></span> / 600<button type="button" id="clear" title="清空文案" aria-label="清空文案"><i data-icon="trash"></i></button></span>
+              </div>
+            </div>
+            <h2><i data-icon="mic"></i>配音设置</h2>
+            <div class="audio">
+              <div>
+                <label for="voice">音色</label>
+                <div class="voice">
+                  <i data-icon="wave"></i>
+                  <select id="voice">
+                    <option value="Xiaoxiao">晓晓 · 温柔女声</option>
+                    <option value="Yunxi">云希 · 活力男声</option>
+                    <option value="Xiaoyi">晓伊 · 甜美女声</option>
+                    <option value="Yunjian">云健 · 沉稳男声</option>
+                  </select>
+                  <i data-icon="down"></i>
+                  <button type="button" id="listen" title="试听音色" aria-label="试听音色"><i data-icon="volume"></i></button>
+                </div>
+              </div>
+              <div>
+                <div class="row"><label for="rate">语速</label><output id="speed" for="rate"></output></div>
+                <div class="range"><span>慢</span><input type="range" id="rate" min="-30" max="50" step="5" value="0"><span>快</span></div>
+              </div>
+            </div>
+            <h2><i data-icon="palette"></i>视频风格</h2>
+            <div class="styles">
+              <label><input type="radio" name="style" value="paper" checked><span class="tile paper"><i data-icon="check"></i></span>手绘笔记</label>
+              <label><input type="radio" name="style" value="chalk"><span class="tile chalk"><i data-icon="check"></i></span>黑板粉笔</label>
+              <label><input type="radio" name="style" value="print"><span class="tile print"><i data-icon="check"></i></span>复古印刷</label>
+            </div>
+          </fieldset>
+          <div class="generate">
+            <div class="row mode"><a href="/settings" id="mode"></a><span>MP4 · 30 FPS</span></div>
+            <button class="primary" id="make" disabled><i data-icon="magic"></i><span>生成视频</span></button>
+          </div>
+        </form>
+        <section class="card preview">
+          <div class="row">
+            <h2><i data-icon="film"></i>视频预览</h2>
+            <span class="format"><i data-icon="phone"></i>9:16<span></span>1080P</span>
+          </div>
+          <div class="stage">
+            <div class="screen">
+              <video playsinline preload="metadata" id="movie" aria-label="视频预览"></video>
+              <span id="badge">示例视频</span>
+            </div>
+            <div id="progress" hidden>
+              <div class="working"><i data-icon="magic"></i><strong id="step"></strong>
+                <progress max="100" value="0"></progress><span id="percent"></span>
+              </div>
+            </div>
+          </div>
+          <div id="player">
+            <button id="play" aria-label="播放或暂停"><i data-icon="play"></i></button>
+            <span id="elapsed">00:00</span>
+            <input type="range" id="seek" min="0" max="1000" value="0" aria-label="播放进度">
+            <span id="duration">00:00</span>
+            <button id="mute" aria-label="静音切换"><i data-icon="volume"></i></button>
+            <button id="full" aria-label="全屏播放"><i data-icon="full"></i></button>
+          </div>
+          <div id="actions" class="row" hidden>
+            <button id="reveal" class="outline"><i data-icon="folder"></i>打开文件位置</button>
+            <a class="outline" id="download" download="字映.mp4"><i data-icon="download"></i>下载 MP4</a>
+          </div>
+          <p class="error" id="failure" role="alert" hidden></p>
+        </section>
+      </div>
+    </section>
+    <section id="settings" hidden>
+      <a class="back" href="/"><i data-icon="back"></i>返回创作台</a>
+      <form class="card" id="settingsForm">
+        <h1>模型设置</h1>
+        <p>连接兼容 OpenAI 的对话模型，启用 AI 导演。</p>
+        <label for="base">API Base URL</label>
+        <input id="base" type="url" required placeholder="https://api.openai.com/v1" autocomplete="off">
+        <small>请求路径将自动追加 /chat/completions</small>
+        <label for="key">API Key</label>
+        <input id="key" type="password" autocomplete="new-password" placeholder="输入 API Key">
+        <small>密钥由 Windows 加密保存在本机服务端，保存后不会回传。</small>
+        <label for="model">Model</label>
+        <input id="model" required placeholder="例如 gpt-4.1-mini" autocomplete="off">
+        <p class="privacy">生成时，文案将发给所选模型和 Microsoft Edge 配音服务。请仅连接你信任的接口。</p>
+        <div class="row"><button type="button" id="test" class="outline">测试连接</button><button class="primary">保存设置</button></div>
+        <div id="feedback" role="status"></div>
+      </form>
+    </section>
+    <section id="library" hidden>
+      <div class="row"><h1>作品库</h1><a class="primary" href="/"><i data-icon="studio"></i>新建视频</a></div>
+      <div id="works"></div>
+    </section>
+  </main>
+  <div id="toast" role="alert" hidden></div>
+</body>
+</html>

@@ -1,0 +1,190 @@
+import json
+import logging
+import os
+import subprocess
+import threading
+import traceback
+from datetime import datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from director import ProductionError, Script, Settings, direct, rehearsal
+from render import Scene, render
+from speech import align, speak
+
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "web"
+OUTPUT = ROOT / "outputs"
+CONFIG = Path(os.environ["LOCALAPPDATA"]) / "Ziying" / "settings.bin"
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+lock = threading.Lock()
+settings_lock = threading.Lock()
+active = None
+log = logging.getLogger("uvicorn.error")
+
+
+def error(message, status=400):
+    return JSONResponse({"error": message}, status_code=status)
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    if request.method not in ("GET", "HEAD"):
+        if (request.headers.get("x-ziying") != "studio"
+                or request.headers.get("origin", str(request.base_url).rstrip("/")) != str(request.base_url).rstrip("/")):
+            return error("请从本地创作台发起操作。", 403)
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    if request.url.path.startswith("/api/settings"):
+        return error("请填写有效模型名和 HTTPS 接口地址（本机支持 HTTP），检查密钥格式。")
+    return error("请检查文案与参数，文案需包含文字，最多 600 字。")
+
+
+@app.exception_handler(ProductionError)
+async def expected(request, exc):
+    return error(str(exc))
+
+
+@app.get("/api/settings")
+def get_settings():
+    config = Settings.load(CONFIG)
+    if not config:
+        return {"configured": False}
+    return {"configured": True, "base": config.base, "model": config.model}
+
+
+@app.post("/api/settings/test")
+def test_settings(config: Settings):
+    config.with_key(Settings.load(CONFIG)).chat("只回复 OK。", "连接测试")
+    return {"ok": True}
+
+
+@app.post("/api/settings")
+def save_settings(config: Settings):
+    with settings_lock:
+        config.with_key(Settings.load(CONFIG)).save(CONFIG)
+    return get_settings()
+
+
+def update(**fields):
+    with lock:
+        active.update(fields)
+
+
+def produce(script, config, folder):
+    try:
+        folder.mkdir(parents=True)
+        audio = folder / "voice.mp3"
+        update(stage="AI 导演正在设计分镜" if config else "正在按规则拆分文案", progress=6)
+        plan = direct(script.text, config) if config else rehearsal(script.text)
+        update(stage="正在生成中文配音", progress=23)
+        words, duration = speak(script, audio)
+        update(stage="正在同步镜头与手绘标注", progress=36)
+        cues = align(plan, words, duration)
+        scene = Scene(plan, cues, duration, script.style)
+        storyboard = {"plan": plan.model_dump(), "cues": cues, "duration": duration,
+                      "style": script.style, "words": words}
+        (folder / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), "utf8")
+        temp = folder / "rendering.mp4"
+        render(scene, audio, temp, duration, lambda p: update(stage="正在渲染动态画布", progress=40+int(p*58)))
+        update(stage="正在导出 MP4", progress=99)
+        temp.replace(folder / "video.mp4")
+        result = {"id": folder.name, "script": script.model_dump(), "duration": duration,
+                  "created": datetime.now().isoformat(timespec="seconds"), "count": len(cues)}
+        (folder / "result.tmp").write_text(json.dumps(result, ensure_ascii=False), "utf8")
+        (folder / "result.tmp").replace(folder / "result.json")
+        update(status="done", progress=100, stage="视频已生成", result=result)
+    except ProductionError as exc:
+        update(status="failed", stage=str(exc))
+    except FileNotFoundError:
+        log.exception("Missing media program or file")
+        update(status="failed", stage="缺少运行文件，请检查 FFmpeg 和 FFprobe 是否可用。")
+    except Exception as exc:
+        # The background worker has no HTTP exception handler. Never return provider data.
+        log.error("Generation %s failed: %s\n%s", folder.name, type(exc).__name__,
+                  "".join(traceback.format_tb(exc.__traceback__)))
+        message = "无法排版特殊字符，请去除表情符号后重试。" if str(exc) == "Unsupported glyph" else (
+            f"制作失败（{type(exc).__name__}），请检查文案、字体和磁盘空间后重试。"
+        )
+        update(status="failed", stage=message)
+
+
+@app.post("/api/jobs")
+def generate(script: Script):
+    global active
+    config = Settings.load(CONFIG) if script.ai else None
+    if script.ai and not config:
+        raise ProductionError("请先在模型设置中配置 AI 导演。")
+    with lock:
+        if active and active["status"] == "running":
+            return error("已有视频正在生成，请等待完成。", 409)
+        uid = uuid4().hex
+        active = {"id": uid, "status": "running", "stage": "准备创作", "progress": 1,
+                  "script": script.model_dump()}
+        threading.Thread(target=produce, args=(script, config, OUTPUT / uid)).start()
+        return active.copy()
+
+
+@app.get("/api/jobs/current")
+def current():
+    with lock:
+        return active.copy() if active else None
+
+
+@app.get("/api/works")
+def works():
+    results = []
+    for path in OUTPUT.glob("*/result.json"):
+        if path.with_name("video.mp4").is_file():
+            results.append(json.loads(path.read_text("utf8")))
+    return sorted(results, key=lambda item: item["created"], reverse=True)
+
+
+def movie(uid: UUID):
+    video = OUTPUT / uid.hex / "video.mp4"
+    if not video.is_file():
+        raise ProductionError("找不到成片，文件可能已被移动。")
+    return video
+
+
+@app.get("/api/works/{uid}/video")
+def video(uid: UUID):
+    return FileResponse(movie(uid), media_type="video/mp4")
+
+
+@app.post("/api/works/{uid}/reveal")
+def reveal(uid: UUID):
+    path = movie(uid)
+    subprocess.Popen(f'explorer.exe /select,"{path}"', executable=str(Path(os.environ["WINDIR"]) / "explorer.exe"))
+    return {"ok": True}
+
+
+@app.get("/settings")
+@app.get("/library")
+@app.get("/")
+def home():
+    return FileResponse(WEB / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=WEB))
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8765, proxy_headers=False)

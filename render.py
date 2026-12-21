@@ -1,5 +1,4 @@
 import math
-import re
 import subprocess
 from bisect import bisect_right
 from dataclasses import dataclass
@@ -34,168 +33,182 @@ def mix(a, b, p):
     return a + (b-a) * p
 
 
-def clean(value):
-    return re.sub(r"\s+", " ", value).strip(" \t，。！？、；：,.!?;:")
+@dataclass
+class Beat:
+    shot: Shot
+    accent: float
 
 
 @dataclass
 class Node:
-    shot: Shot
+    beats: list[Beat]
     x: int
     y: int
     start: float
-    accent: float
-    end: float
 
-    def emphasis(self, t):
-        length = min(.4, (self.end - self.accent) * (1 - self.shot.hold))
-        return ease((t - self.accent + .09) / max(.13, length))
+    @property
+    def shot(self):
+        return self.beats[0].shot
 
-    def exit_lead(self):
-        return min(.52, (self.end-self.start)*.35, max(.09, (self.end-self.accent)*.57))
-
-    def view(self, t):
-        s = self.shot
-        p = self.emphasis(t)
-        intro = ease((t - self.start) / max(.25, self.accent - self.start))
-        z = {"push": mix(.86, 1.12, p), "pull": mix(1.02, .79, p),
-             "glide": mix(.87, .99, intro), "hold": 1}[s.camera]
-        dx = (intro - .5)*75 if s.camera == "glide" else 0
-        return self.x + dx, self.y - 100*(1-intro) if self.accent > self.start else self.y, z
+    def positions(self):
+        if len(self.beats) == 1:
+            return [(self.x, self.y)]
+        if len(self.beats) == 2:
+            return [(self.x-174, self.y), (self.x+174, self.y)]
+        return [(self.x-174, self.y-85), (self.x+174, self.y-85), (self.x, self.y+120)]
 
 
 def layout(plan: Plan, cues, duration):
-    steps = {"right": (830, 0), "left": (-830, 0), "down": (0, 970),
-             "rise": (675, -800), "fall": (675, 800)}
+    steps = {"right": (740, 0), "left": (-740, 0), "down": (0, 510),
+             "rise": (640, -510), "fall": (110, 510)}
     nodes = []
     x = y = 0
-    for i, s in enumerate(plan.shots):
-        if i:
-            options = [steps[s.direction], *steps.values(), (-675, 800), (-675, -800), (0, -970)]
-            for distance in range(1, i+2):
+    for s, cue in zip(plan.shots, cues, strict=True):
+        start = cue["start"]
+        beat = Beat(s, cue["accent"])
+        if nodes:
+            group = nodes[-1]
+            elapsed = start-group.start
+            # A clause just before the desired cut can keep its real accent
+            # timestamp while the camera waits for the preceding hold.
+            start = max(start, group.start+3.8)
+            if elapsed < 3 or duration-start < 2.8 or (s.join and elapsed < 8):
+                group.beats.append(beat)
+                if len(group.beats) > 3:
+                    # Keep the topic and the strongest supporting ideas. The
+                    # independent caption track still covers every word.
+                    weakest = min(range(1, 4), key=lambda j: group.beats[j].shot.weight)
+                    group.beats.pop(weakest)
+                continue
+            options = [steps[s.direction], *steps.values(), (-110, 510), (0, -510)]
+            for distance in range(1, len(nodes)+2):
                 for dx, dy in options:
                     u, v = x + distance*dx, y + distance*dy
-                    if all(abs(u - n.x) >= 655 or abs(v - n.y) >= 855 for n in nodes):
+                    if all(abs(u - n.x) >= 680 or abs(v - n.y) >= 500 for n in nodes):
                         break
                 else:
                     continue
                 x, y = u, v
                 break
-        end = cues[i+1]["start"] if i+1 < len(cues) else duration
-        nodes.append(Node(s, x, y, **cues[i], end=end))
+        nodes.append(Node([beat], x, y, start))
     return nodes
 
 
-def transition(a, b, t):
-    lead = a.exit_lead()
-    tail = min(.31, (b.end-b.start)*.29)
-    return ease((t - b.start + lead) / (lead + tail))
+def transition(b, t):
+    length = 1.5 - .6*b.shot.hold
+    return ease((t - b.start + .65) / length)
 
 
 def camera(nodes, starts, t):
-    i = max(0, bisect_right(starts, t)-1)
-    if i and transition(nodes[i-1], nodes[i], t) < 1:
-        i -= 1
     def framing(index):
         node = nodes[index]
-        x, y, z = node.view(t)
-        if index > 0 and node.shot.camera == "pull":
+        if not index:
+            z = 1 if node.shot.camera != "push" else .93 + .07*ease(t/1.5)
+            return node.x, node.y-80, z
+        if node.shot.camera == "pull":
             prev = nodes[index-1]
             dx, dy = prev.x-node.x, prev.y-node.y
-            fit = min(720 / (abs(dx)+700), 1280 / (abs(dy)+920))
-            available = node.end - node.accent
-            if index+1 < len(nodes):
-                available -= node.exit_lead()
-            p = ease((t-node.accent) / max(.24, available*(1-node.shot.hold)))
-            return x + dx*p*.49, y + dy*p*.49, mix(z, fit, p)
-        return x, y, z
+            fit = min(.92, 720 / (abs(dx)+686), 1010 / (abs(dy)+555))
+            return node.x + dx*.5, node.y + dy*.41, fit
+        if node.shot.camera == "glide":
+            drift = ease((t-node.start+.5)/1.6)
+            return node.x+mix(-26, 0, drift), node.y+60, .97
+        return node.x, node.y+60, 1.05 if node.shot.camera == "push" else 1
 
-    a = nodes[i]
-    x, y, z = framing(i)
-    if i == 0:
-        z *= mix(.85, 1, ease(t/.75))
-    if i+1 == len(nodes):
-        return x, y, z
-    b = nodes[i+1]
-    p = transition(a, b, t)
-    u, v, w = framing(i+1)
+    i = max(0, bisect_right(starts, t+.65)-1)
+    if not i:
+        return framing(0)
+    p = transition(nodes[i], t)
+    x, y, z = framing(i-1)
+    u, v, w = framing(i)
     arc = 4*p*(1-p)
-    bend = -74 if b.shot.relation == "turn" else 39
-    pull = mix(.12, .45 if b.shot.relation == "turn" else .37, ease((z-.52)/.3))
-    return (mix(x, u, p) + (bend if a.x == b.x else 0)*arc,
-            mix(y, v, p) + (bend if a.x != b.x else 0)*arc,
-            max(.39, mix(z, w, p) * (1 - arc * pull)))
+    bend = -24 if nodes[i].shot.relation == "turn" else 18
+    return mix(x, u, p) + bend*arc, mix(y, v, p), mix(z, w, p)*(1-.06*arc)
 
 
-def connect(c, a, b, theme, t):
-    p = transition(a, b, t)
-    if p <= 0:
-        return
-    dx, dy = b.x-a.x, b.y-a.y
-    angle = math.degrees(math.atan2(dy, dx))
-    distance = math.hypot(dx, dy)
-    edge = 445 if not dx and dy > 0 else 315 if not dx else 305 if not dy else 390
-    end = 445 if not dx and dy < 0 else 315 if not dx else 305 if not dy else 390
-    span = distance - edge - end
+def connect(c, a, b, theme, t, opacity):
     color = theme[4] if b.shot.relation in ("turn", "cause") else theme[3]
-    bow = -118 if b.shot.relation == "turn" else 52
-    c.save()
-    c.translate(a.x, a.y)
-    c.rotate(angle)
-    c.translate(edge, 0)
-    curve(c, [(0, 0), (span*.35, bow, span*.82, bow, span, 0)], color, 6, p*1.55)
-    c.translate(span, 0)
-    c.rotate(math.degrees(math.atan2(-bow, span*.18)))
-    curve(c, [(-35, -16), (0, 0), (-31, 19)], color, 7, p*3-1.8)
-    if b.shot.relation == "step":
-        curve(c, [(-59, -16), (-24, 0), (-55, 19)], color, 5, p*3-2)
-    c.restore()
+    p = ease((t-b.start+.22)/.88)
+    parents, children = a.positions()[:2], b.positions()[:2]
+    if len(a.beats) == 3:
+        parents = a.positions()[2:]
+    # Split or converge the branches instead of moving between sibling words.
+    for i in range(max(len(parents), len(children))):
+        x, y = parents[i % len(parents)]
+        u, v = children[i % len(children)]
+        if a.y == b.y:
+            if i:
+                break
+            sign = 1 if b.x > a.x else -1
+            x, u = a.x+sign*315, b.x-sign*315
+            y, v = a.y, b.y
+            control = ((x+u)/2, y+50)
+        else:
+            sign = 1 if v > y else -1
+            y += sign*(137 if len(parents) == 1 else 93)
+            v -= sign*(118 if len(children) == 1 else 84)
+            control = (u + (40 if x == u else 0), (v+y)/2)
+        curve(c, [(x, y), (*control, u, v)], color, 5, p*1.18, opacity)
+        c.save()
+        c.translate(u, v)
+        c.rotate(math.degrees(math.atan2(v-control[1], u-control[0])))
+        curve(c, [(-28, -14), (0, 0), (-27, 15)], color, 6, p*5-4, opacity)
+        c.restore()
 
 
-def cluster(c, n, theme, t, i):
-    _, _, black, blue, red, yellow, title, body = theme
-    s = n.shot
-    before, _, after = s.segment.partition(s.focus)
-    before, after = clean(before), clean(after)
-    size = [0, 122, 146, 166][s.weight]
-    a = n.emphasis(t)
-    draw = ease((t-n.accent+.02) / min(.57, max(.16, (n.end-n.accent)*.56)))
+def keyword(c, beat, theme, t, compact, index):
+    _, _, black, blue, red, yellow, title, _ = theme
+    s = beat.shot
+    limit = 274 if compact else 514
+    size = [0, 122, 146, 166][s.weight] * (.64 if compact else 1)
+    a = ease((t-beat.accent+.09)/.44)
+    draw = ease((t-beat.accent-.1)/.67)
     c.save()
-    c.translate(n.x, n.y)
-    c.rotate([ -3, 2, -1.5, 3 ][i % 4] if theme != THEMES["print"] else 0)
-    if before:
-        text(c, before, body, 79, -28, -166, black, 460, True, 1.2)
-    if after:
-        text(c, after, body, 72, 16, 182, black, 480, True, 1.3)
-    c.save()
-    c.translate(0, 330 if after else 250)
-    sketch(c, s.icon, black, blue, red, yellow, ease((t-n.start+.5)/.86))
-    c.restore()
-    star(c, -243, -239 if before else -168, 32, blue)
-    star(c, -208, -275 if before else -198, 15, red)
-    star(c, 226, 284 if after else 200, 29, yellow)
-    star(c, 250, 251 if after else 166, 16, blue)
-    c.save()
-    scale = .85 + .15*a
-    c.scale(scale, scale)
-    h = min(size, 533 / len(s.focus))
-    half = min(533, size * len(s.focus)) / 2
+    if theme != THEMES["print"]:
+        c.rotate([-3, 2, -1.5, 3][index % 4])
+    c.scale(.94+.06*a, .94+.06*a)
+    h = min(size, limit / len(s.focus))
+    half = min(limit, size * len(s.focus)) / 2
     if s.mark == "highlight" or s.weight == 3 and s.mark != "circle":
         curve(c, [(-half, h*.25), (0, h*.21, half, h*.16)], yellow, h*.43, draw, .92)
     color = blue if s.weight > 1 else black
     tint = sum(int(mix((black >> k) & 255, (color >> k) & 255, a)) << k for k in (0, 8, 16))
-    w = text(c, s.focus, title, size, 0, 0, tint, 533, True, h * (.008 + a*s.weight*.007))
+    w = text(c, s.focus, title, size, 0, 0, tint, limit, True, h * (.008 + a*s.weight*.007))
     annotation(c, s.mark, w, h, red, draw)
-    if s.weight > 1:
+    if s.weight > 1 and not compact:
         rays(c, min(w/2 + 3, 243), -h*.52 - 5, red, draw)
     c.restore()
-    c.restore()
+
+
+def cluster(c, node, theme, t, index, decoration):
+    _, _, ink, blue, red, yellow, _, _ = theme
+    compact = len(node.beats) > 1
+    for j, (beat, (x, y)) in enumerate(zip(node.beats, node.positions())):
+        c.save()
+        c.translate(x, y)
+        keyword(c, beat, theme, t, compact, index+j)
+        if decoration > 0 and len(node.beats) < 3:
+            if decoration < 1:
+                c.saveLayerAlpha(skia.Rect.MakeXYWH(-330, -360, 660, 700), int(255*decoration))
+            else:
+                c.save()
+            c.translate(0, (-1 if index == 0 else 1)*(160 if compact else 225))
+            scale = .6 if compact else 1.15
+            c.scale(scale, scale)
+            sketch(c, beat.shot.icon, ink, blue, red, yellow, ease((t-node.start+.18)/.78))
+            star(c, -194, -70, 26, blue)
+            star(c, 190, 47, 30, yellow)
+            star(c, 216, 20, 14, red)
+            c.restore()
+        c.restore()
 
 
 class Scene:
-    def __init__(self, plan, cues, duration, style):
+    def __init__(self, plan, cues, duration, style, captions):
         self.nodes = layout(plan, cues, duration)
         self.starts = [n.start for n in self.nodes]
+        self.captions = captions
+        self.caption_starts = [caption["start"] for caption in captions]
         self.theme = THEMES[style]
         self.pixels = np.empty((HEIGHT, WIDTH, 4), np.uint8)
         self.surface = skia.Surface(self.pixels, skia.ColorType.kBGRA_8888_ColorType)
@@ -207,7 +220,7 @@ class Scene:
         bg, grid = self.theme[:2]
         c.clear(0xff000000 | bg)
         c.save()
-        c.translate(WIDTH/2, HEIGHT/2 - 40)
+        c.translate(WIDTH/2, 735)
         c.scale(z*WIDTH/720, z*WIDTH/720)
         c.save()
         c.translate(-x % 36, -y % 36)
@@ -220,25 +233,38 @@ class Scene:
                     c.drawLine(pos, -1800, pos, 1872, paint(grid, 1))
         c.restore()
         c.translate(-x, -y)
-        for i, n in enumerate(self.nodes):
-            if i and t < n.start - .55:
-                break
-            if abs(n.x - x) > 1200 or abs(n.y - y) > 1750:
-                continue
+        current = max(0, bisect_right(self.starts, t+.65)-1)
+        node = self.nodes[current]
+        p = transition(node, t) if current else 1
+        for i in range(max(0, current-2), current+1):
+            n = self.nodes[i]
             opacity = 1
-            if i:
-                prev = self.nodes[i-1]
-                opacity = ease((t - n.start + prev.exit_lead()) / .18)
-                if not opacity:
-                    break
-                connect(c, prev, n, self.theme, t)
+            if i == current:
+                opacity = ease((p-.1)/.8)
+            elif i == current-2:
+                opacity = 1-p if self.nodes[i+1].shot.camera == "pull" else 0
+            elif node.shot.camera != "pull":
+                opacity = 1-p
+            if not opacity:
+                continue
+            if i and n.shot.camera == "pull" and i >= current-1:
+                connect(c, self.nodes[i-1], n, self.theme, t, 1 if i == current else 1-p)
             if opacity < 1:
-                bounds = skia.Rect.MakeXYWH(n.x-360, n.y-450, 720, 930)
+                bounds = skia.Rect.MakeXYWH(n.x-370, n.y-385, 740, 770)
                 c.saveLayerAlpha(bounds, round(255*opacity))
-            cluster(c, n, self.theme, t, i)
+            decoration = 1 if i == current else 1-ease(p*2) if i == current-1 else 0
+            cluster(c, n, self.theme, t, i, decoration)
             if opacity < 1:
                 c.restore()
         c.restore()
+        # Screen-space captions must never inherit the camera transform.
+        c.drawRect(skia.Rect.MakeLTRB(0, 1470, WIDTH, HEIGHT), paint(bg))
+        idx = max(0, bisect_right(self.caption_starts, t)-1)
+        lines = self.captions[idx]["lines"]
+        for j, line in enumerate(lines):
+            baseline = 1590 + (j-(len(lines)-1)/2)*78
+            text(c, " ".join(line.split()), "msyhbd.ttc", 58, WIDTH/2, baseline,
+                 self.theme[2], 920)
         return self.pixels
 
 
@@ -275,5 +301,8 @@ if __name__ == "__main__":
     folder = parser.parse_args().folder
     story = json.loads((folder / "storyboard.json").read_text("utf8"))
     duration = story["duration"]
-    scene = Scene(Plan.model_validate(story["plan"]), story["cues"], duration, story["style"])
+    from speech import align
+    plan = Plan.model_validate(story["plan"])
+    captions = story.get("captions") or align(plan, story["words"], duration)[1]
+    scene = Scene(plan, story["cues"], duration, story["style"], captions)
     render(scene, folder / "voice.mp3", folder / "replay.mp4", duration, lambda p: None)

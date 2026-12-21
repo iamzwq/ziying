@@ -55,7 +55,7 @@ async def local_only(request: Request, call_next):
 async def invalid(request, exc):
     if request.url.path.startswith("/api/settings"):
         return error("请填写有效模型名和 HTTPS 接口地址（本机支持 HTTP），检查密钥格式。")
-    return error("请检查文案与参数，文案需包含文字，最多 600 字。")
+    return error("请检查文案与参数，文案需包含文字或数字。")
 
 
 @app.exception_handler(ProductionError)
@@ -97,18 +97,18 @@ def produce(script, config, folder):
         plan = direct(script.text, config) if config else rehearsal(script.text)
         update(stage="正在生成中文配音", progress=23)
         words, duration = speak(script, audio)
-        update(stage="正在同步镜头与手绘标注", progress=36)
-        cues = align(plan, words, duration)
-        scene = Scene(plan, cues, duration, script.style)
+        update(stage="正在同步关键词、镜头与字幕", progress=36)
+        cues, captions = align(plan, words, duration)
+        scene = Scene(plan, cues, duration, script.style, captions)
         storyboard = {"plan": plan.model_dump(), "cues": cues, "duration": duration,
-                      "style": script.style, "words": words}
+                      "style": script.style, "words": words, "captions": captions}
         (folder / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), "utf8")
         temp = folder / "rendering.mp4"
         render(scene, audio, temp, duration, lambda p: update(stage="正在渲染动态画布", progress=40+int(p*58)))
         update(stage="正在导出 MP4", progress=99)
         temp.replace(folder / "video.mp4")
         result = {"id": folder.name, "script": script.model_dump(), "duration": duration,
-                  "created": datetime.now().isoformat(timespec="seconds"), "count": len(cues)}
+                  "created": datetime.now().isoformat(timespec="seconds"), "count": len(scene.nodes)}
         (folder / "result.tmp").write_text(json.dumps(result, ensure_ascii=False), "utf8")
         (folder / "result.tmp").replace(folder / "result.json")
         update(status="done", progress=100, stage="视频已生成", result=result)

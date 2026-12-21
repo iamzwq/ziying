@@ -117,7 +117,12 @@ function refresh() {
   $('estimate').textContent = `预计 ${Math.ceil(script.value.trim().length/(4.6*speed))} 秒`;
   audio.playbackRate = speed;
   fill(rate);
-  sessionStorage.setItem('draft', JSON.stringify(draft()));
+  try {
+    sessionStorage.setItem('draft', JSON.stringify(draft()));
+  } catch (err) {
+    if (err.name !== 'QuotaExceededError') throw err;
+    notify('浏览器空间不足，草稿未保存。仍可生成视频，请先备份文案。');
+  }
 }
 function loadDraft(s) {
   script.value = s.text;

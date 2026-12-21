@@ -1,4 +1,5 @@
 import math
+import re
 import subprocess
 from bisect import bisect_right
 from dataclasses import dataclass
@@ -64,16 +65,15 @@ def layout(plan: Plan, cues, duration):
     nodes = []
     x = y = 0
     for s, cue in zip(plan.shots, cues, strict=True):
-        start = cue["start"]
+        start = cue["accent"]
         beat = Beat(s, cue["accent"])
         if nodes:
             group = nodes[-1]
             elapsed = start-group.start
             paired = s.join and s.relation in ("parallel", "turn")
-            if paired and len(group.beats) == 1 and elapsed <= 8:
+            has_room = len(group.beats) < 3
+            if has_room and ((paired and elapsed <= 8) or elapsed < 3.5):
                 group.beats.append(beat)
-                continue
-            if elapsed < 3.5 or duration-start < 1.2:
                 continue
             options = [steps[s.direction], *steps.values(), (-110, 510), (0, -510)]
             for distance in range(1, len(nodes)+2):
@@ -161,6 +161,8 @@ def connect(c, a, b, theme, t, opacity):
 def keyword(c, beat, theme, t, compact, index):
     _, _, black, blue, red, yellow, title, _ = theme
     s = beat.shot
+    if t < beat.accent:
+        return
     limit = 274 if compact else 514
     size = [0, 122, 146, 166][s.weight] * (.64 if compact else 1)
     a = ease((t-beat.accent+.09)/.44)
@@ -189,7 +191,7 @@ def cluster(c, node, theme, t, index, decoration):
         c.save()
         c.translate(x, y)
         keyword(c, beat, theme, t, compact, index+j)
-        if decoration > 0 and len(node.beats) < 3:
+        if decoration > 0 and len(node.beats) < 3 and t >= beat.accent:
             if decoration < 1:
                 c.saveLayerAlpha(skia.Rect.MakeXYWH(-330, -360, 660, 700), int(255*decoration))
             else:
@@ -197,7 +199,7 @@ def cluster(c, node, theme, t, index, decoration):
             c.translate(0, (-1 if index == 0 else 1)*(160 if compact else 225))
             scale = .6 if compact else 1.15
             c.scale(scale, scale)
-            sketch(c, beat.shot.icon, ink, blue, red, yellow, ease((t-node.start+.18)/.78))
+            sketch(c, beat.shot.icon, ink, blue, red, yellow, ease((t-beat.accent+.18)/.78))
             star(c, -194, -70, 26, blue)
             star(c, 190, 47, 30, yellow)
             star(c, 216, 20, 14, red)
@@ -205,8 +207,20 @@ def cluster(c, node, theme, t, index, decoration):
         c.restore()
 
 
+def title_lines(title):
+    parts = [p for p in re.split(r"[，,、：: ]+", title) if p]
+    lines = []
+    for part in parts or [title]:
+        count = math.ceil(len(part) / 8)
+        size = math.ceil(len(part) / count)
+        lines.extend(part[i:i+size] for i in range(0, len(part), size))
+    return lines[:3] if len(lines) <= 3 else [*lines[:2], "".join(lines[2:])]
+
+
 class Scene:
-    def __init__(self, plan, cues, duration, style, captions):
+    def __init__(self, plan, cues, duration, style, captions, title=""):
+        self.plan = plan
+        self.title = title
         self.nodes = layout(plan, cues, duration)
         self.starts = [n.start for n in self.nodes]
         self.duration = duration
@@ -227,6 +241,54 @@ class Scene:
         p = ease((t-self.overview_start)/.9)
         return tuple(mix(current, target, p)
                      for current, target in zip((x, y, z), self.overview))
+
+    def cover(self):
+        c = self.surface.getCanvas()
+        bg, grid, black, blue, red, yellow, title_font, body_font = self.theme
+        c.clear(0xff000000 | bg)
+        for pos in range(18, max(WIDTH, HEIGHT), 36):
+            if self.theme == THEMES["paper"]:
+                c.drawPoints(skia.Canvas.kPoints_PointMode,
+                             [skia.Point(x, pos) for x in range(18, WIDTH, 36)], paint(grid, 2.2))
+            else:
+                c.drawLine(0, pos, WIDTH, pos, paint(grid, 1))
+                if self.theme == THEMES["chalk"]:
+                    c.drawLine(pos, 0, pos, HEIGHT, paint(grid, 1))
+        c.save()
+        c.translate(WIDTH/2, 470)
+        c.scale(1.45, 1.45)
+        sketch(c, self.plan.shots[0].icon, black, blue, red, yellow, 1)
+        c.restore()
+        lines = title_lines(self.title)
+        size = 200 if len(lines) == 1 else 170
+        top = 1010 - (len(lines)-1) * size * .62
+        c.save()
+        if self.theme != THEMES["print"]:
+            c.rotate(-2, WIDTH/2, top)
+        for i, line in enumerate(lines):
+            y = top + i * size * 1.24
+            color = blue if i == len(lines)-1 else black
+            if i == len(lines)-1:
+                half = min(460, size * len(line) / 2)
+                curve(c, [(WIDTH/2-half, y+size*.3), (WIDTH/2, y+size*.25, WIDTH/2+half, y+size*.2)],
+                      yellow, size*.42, 1, .92)
+            text(c, line, title_font, size, WIDTH/2, y, color, 920, True, size*.018)
+        c.restore()
+        star(c, 150, 760, 34, blue)
+        star(c, 930, 640, 40, yellow)
+        star(c, 960, 700, 18, red)
+        words = []
+        for shot in sorted(self.plan.shots, key=lambda s: -s.weight):
+            if shot.focus not in self.title and shot.focus not in words:
+                words.append(shot.focus)
+        if words:
+            y = top + len(lines) * size * 1.24 + 120
+            text(c, "  ·  ".join(words[:3]), body_font, 64, WIDTH/2, y, red, 900)
+        return self.pixels
+
+    def save_cover(self, path):
+        self.cover()
+        self.surface.makeImageSnapshot().save(str(path), skia.kPNG)
 
     def frame(self, t):
         c = self.surface.getCanvas()
@@ -297,7 +359,8 @@ def render(scene: Scene, audio: Path, output: Path, duration: float, progress):
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
             try:
                 for i in range(count):
-                    proc.stdin.write(scene.frame(i/FPS))
+                    first = i == 0 and scene.title
+                    proc.stdin.write(scene.cover() if first else scene.frame(i/FPS))
                     if i % 6 == 0:
                         progress(i/count)
             finally:
@@ -320,5 +383,5 @@ if __name__ == "__main__":
     from speech import align
     plan = Plan.model_validate(story["plan"])
     captions = story.get("captions") or align(plan, story["words"], duration)[1]
-    scene = Scene(plan, story["cues"], duration, story["style"], captions)
+    scene = Scene(plan, story["cues"], duration, story["style"], captions, story.get("title", ""))
     render(scene, folder / "voice.mp3", folder / "replay.mp4", duration, lambda p: None)

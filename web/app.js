@@ -95,7 +95,8 @@ async function library() {
     item.href = '/?work=' + work.id;
     item.innerHTML = '<video muted preload="metadata"></video><div><strong></strong><small></small><small></small></div>';
     item.querySelector('video').src = `/api/works/${work.id}/video#t=0.8`;
-    item.querySelector('strong').textContent = work.script.text;
+    if (work.title) item.querySelector('video').poster = `/api/works/${work.id}/cover`;
+    item.querySelector('strong').textContent = work.title ? `${work.title}｜${work.script.text}` : work.script.text;
     item.querySelector('small').textContent = `${time(Math.round(work.duration))} · ${work.count} 个镜头 · ${work.script.ai ? 'AI 导演' : '规则体验'}`;
     item.querySelector('small:last-child').textContent = work.created.replace('T',' ');
     $('works').append(item);
@@ -104,11 +105,11 @@ async function library() {
 
 const sample = '停止精神内耗，从行动开始。\n很多时候，困住我们的，不是问题有多难，而是想得太多，做得太少。\n所以，先迈出第一步。行动，才是最好的答案。';
 const movie = $('movie'), seek = $('seek'), audio = new Audio();
-const script = $('script'), rate = $('rate'), voice = $('voice');
+const script = $('script'), rate = $('rate'), voice = $('voice'), title = $('title');
 const style = () => $('editor').elements.style.value;
 let ai = false;
 function draft() {
-  return {text:script.value, voice:voice.value, rate:Number(rate.value), style:style(), ai};
+  return {text:script.value, voice:voice.value, rate:Number(rate.value), style:style(), ai, title:title.value.trim()};
 }
 function refresh() {
   const speed = 1+rate.value/100;
@@ -126,6 +127,7 @@ function refresh() {
 }
 function loadDraft(s) {
   script.value = s.text;
+  title.value = s.title || '';
   voice.value = s.voice;
   rate.value = s.rate;
   $('editor').elements.style.value = s.style;
@@ -133,7 +135,7 @@ function loadDraft(s) {
 }
 function preview(work) {
   movie.pause();
-  movie.poster = work ? '' : `/static/${style()}.png`;
+  movie.poster = work ? (work.title ? `/api/works/${work.id}/cover` : '') : `/static/${style()}.png`;
   movie.src = work ? `/api/works/${work.id}/video` : `/static/${style()}.mp4`;
   $('badge').hidden = Boolean(work);
   $('actions').hidden = !work;

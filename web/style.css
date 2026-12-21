@@ -35,9 +35,12 @@ h2 svg{color:var(--brand);width:21px;height:21px}
 .link{color:var(--brand);font-size:13px}
 .link:hover{text-decoration:underline}
 .link svg,.meta svg,.format svg,.mode svg{width:15px;height:15px}
-.writing,.voice,#settingsForm input{border-radius:11px;border:1px solid #dcdee9;transition:.15s}
+.writing,.voice,.cover-title,#settingsForm input{border-radius:11px;border:1px solid #dcdee9;transition:.15s}
 .writing{margin-top:16px;padding:15px 17px 11px;background:#fcfcfe}
-.writing:focus-within,.voice:focus-within,#settingsForm input:focus{border-color:#9e87f7;box-shadow:0 0 0 3px #6843ef0e;outline:none}
+.writing:focus-within,.voice:focus-within,.cover-title:focus-within,#settingsForm input:focus{border-color:#9e87f7;box-shadow:0 0 0 3px #6843ef0e;outline:none}
+.cover-title{display:flex;align-items:center;gap:14px;margin-top:12px;padding:0 17px;height:46px;background:#fcfcfe}
+.cover-title span{flex:none;color:#7a7d93;font-size:14px}
+.cover-title input{flex:1;min-width:0;height:100%;border:0;background:none;outline:none}
 textarea{padding:0;height:clamp(132px,17vh,220px);display:block;background:none;border:0;width:100%;resize:none;outline:none;font-size:16px;line-height:1.95;letter-spacing:.25px}
 .meta,.mode{color:var(--muted);font-size:12px}
 .meta{margin-top:9px}

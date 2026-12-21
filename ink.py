@@ -5,14 +5,40 @@ from pathlib import Path
 
 import skia
 
+from director import ProductionError
+
+# File name -> (family, bold, display name). Family lookup finds fonts that are
+# installed under another file name or only for the current user.
+FONTS = {
+    "msyh.ttc": ("Microsoft YaHei", False, "微软雅黑"),
+    "msyhbd.ttc": ("Microsoft YaHei", True, "微软雅黑 Bold"),
+    "simkai.ttf": ("KaiTi", False, "楷体"),
+    "STXINGKA.TTF": ("STXingkai", False, "华文行楷"),
+    "STZHONGS.TTF": ("STZhongsong", False, "华文中宋"),
+}
+
+
+def font_dirs():
+    yield Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    if os.environ.get("LOCALAPPDATA"):
+        yield Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "Windows" / "Fonts"
+
 
 @lru_cache
 def face(name):
-    path = Path(os.environ["WINDIR"]) / "Fonts" / name
-    font = skia.Typeface.MakeFromFile(str(path))
-    if not font:
-        raise RuntimeError(f"Font not found: {path}")
-    return font
+    for folder in font_dirs():
+        path = folder / name
+        if path.is_file():
+            font = skia.Typeface.MakeFromFile(str(path))
+            if font:
+                return font
+    family, bold, label = FONTS.get(name, (None, False, name))
+    if family:
+        style = skia.FontStyle.Bold() if bold else skia.FontStyle.Normal()
+        font = skia.FontMgr().matchFamilyStyle(family, style)
+        if font and font.getFamilyName() == family:
+            return font
+    raise ProductionError(f"缺少字体「{label}」（{name}），请安装后重启字映。")
 
 
 def paint(color, width=0, alpha=1.0):

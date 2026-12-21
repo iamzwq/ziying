@@ -11,8 +11,9 @@ import httpx
 from fastapi.testclient import TestClient
 
 import app
-from director import Plan, ProductionError, Settings, Shot, direct, rehearsal
-from render import FPS, Scene, camera, layout
+from director import Plan, ProductionError, Settings, Shot, direct, headline, rehearsal
+from ink import face
+from render import FPS, Scene, camera, layout, render
 from sample import SAMPLE
 from speech import align
 
@@ -37,9 +38,81 @@ class DirectionTests(unittest.TestCase):
         cues, captions = align(plan, words, 4.6)
         self.assertEqual([c["accent"] for c in cues], [.9, 2.5])
         self.assertEqual([c["start"] for c in captions], [.1, 2.5])
-        nodes = layout(plan, cues, 4.6)
+        cues[1]["accent"] = 2.8
+        nodes = layout(plan, cues, 3.1)
         self.assertEqual(len(nodes), 1)
-        self.assertEqual([b.accent for b in nodes[0].beats], [.9])
+        self.assertEqual([b.accent for b in nodes[0].beats], [.9, 2.8])
+
+    def test_keywords_appear_at_accent_and_close_beats_are_retained(self):
+        plan = Plan(shots=SAMPLE.shots[:4])
+        cues = [
+            {"start": .1, "accent": .3},
+            {"start": .9, "accent": 1.5},
+            {"start": 2.1, "accent": 2.9},
+            {"start": 5.1, "accent": 5.75},
+        ]
+        nodes = layout(plan, cues, 5.8)
+        self.assertEqual([len(node.beats) for node in nodes], [3, 1])
+        self.assertEqual([beat.accent for node in nodes for beat in node.beats],
+                         [.3, 1.5, 2.9, 5.75])
+        scene = Scene(plan, cues, 5.8, "paper", [{"start": 0, "lines": ["示例字幕"]}])
+        before = scene.frame(1.49).copy()
+        after = scene.frame(1.5).copy()
+        self.assertFalse((before[:1400] == after[:1400]).all())
+
+    def test_cover_title_and_first_frame(self):
+        text = "".join(s.segment for s in SAMPLE.shots)
+        config = Settings(base="https://example.com/v1", model="test", key="test-only")
+        with patch.object(Settings, "chat", return_value="标题：「行动，才是答案」。\n解释"):
+            self.assertEqual(headline(text, config), "行动，才是答案")
+        with patch.object(Settings, "chat", side_effect=ProductionError("down")):
+            self.assertEqual(headline(text, config), "停止精神内耗，从行动开始")
+        self.assertEqual(headline("当你每天都觉得时间不够用的时候，问题往往不在时间。"), "当你每天都觉得时间不够用的时候")
+        self.assertEqual(headline("当你每天都觉得时间不够用的时候其实问题往往不在时间"), "当你每天都觉得时间不够用的时")
+        cues = [{"start": i*2.0, "accent": i*2.0+.3} for i in range(len(SAMPLE.shots))]
+        scene = Scene(SAMPLE, cues, 12, "paper", [{"start": 0, "lines": ["示例字幕"]}], "从行动开始")
+        written = []
+
+        class Encoder:
+            def __init__(self, *_, **__):
+                self.stdin = self
+
+            def write(self, data):
+                written.append(data.copy())
+
+            def close(self):
+                pass
+
+            def wait(self):
+                return 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+        with patch("render.subprocess.Popen", Encoder):
+            render(scene, Path("voice.mp3"), Path("video.mp4"), 2/FPS, lambda _: None)
+        self.assertEqual(len(written), 2)
+        self.assertTrue((written[0] == scene.cover()).all())
+        self.assertTrue((written[1] == scene.frame(1/FPS)).all())
+        self.assertFalse((written[0] == scene.frame(0)).all())
+
+    def test_fonts_are_found_in_user_folder_or_by_family(self):
+        self.addCleanup(face.cache_clear)
+        with tempfile.TemporaryDirectory() as root:
+            user = Path(root) / "Microsoft" / "Windows" / "Fonts"
+            user.mkdir(parents=True)
+            source = Path(os.environ["WINDIR"]) / "Fonts" / "simkai.ttf"
+            (user / "simkai.ttf").write_bytes(source.read_bytes())
+            face.cache_clear()
+            with patch.dict(os.environ, {"WINDIR": root, "LOCALAPPDATA": root}):
+                self.assertEqual(face("simkai.ttf").getFamilyName(), "KaiTi")
+                self.assertEqual(face("STXINGKA.TTF").getFamilyName(), "STXingkai")
+                self.assertGreaterEqual(face("msyhbd.ttc").fontStyle().weight(), 700)
+                with self.assertRaisesRegex(ProductionError, "missing.ttf"):
+                    face("missing.ttf")
 
     def test_full_captions_ignore_camera_and_keyword_boundaries(self):
         text = "先听我说，别急着下结论。再把这个想法写下来，然后用一个具体的例子验证它。" + "每天向前一步"*8
@@ -65,10 +138,11 @@ class DirectionTests(unittest.TestCase):
         self.assertEqual([b.shot.focus for b in nodes[1].beats], ["想得太多", "做得太少"])
         self.assertEqual(len(nodes), 3)
         at = lambda t: camera(nodes, starts, t)
-        self.assertLess(at(3)[1], at(4.35)[1])
-        self.assertLess(at(4.35)[1], at(5.2)[1])
-        self.assertEqual(at(5.2), at(8.9))
-        self.assertNotEqual(at(8.9), at(11))
+        for earlier, later in zip(at(3), at(6.65)):
+            self.assertAlmostEqual(earlier, later)
+        self.assertLess(at(6.65)[1], at(7.3)[1])
+        self.assertEqual(at(8.9), at(11))
+        self.assertNotEqual(at(11), at(12.2))
 
     def test_only_explicit_comparisons_share_a_scene_and_finale_shows_overview(self):
         shots = [
@@ -86,7 +160,7 @@ class DirectionTests(unittest.TestCase):
         cues = [{"start": t, "accent": t} for t in (.1, 1.5, 4, 4.7, 8)]
         nodes = layout(Plan(shots=shots), cues, 12)
         self.assertEqual([[beat.shot.focus for beat in node.beats] for node in nodes],
-                         [["开篇"], ["推进", "另一面"], ["结论"]])
+                         [["开篇", "原因"], ["推进", "另一面"], ["结论"]])
         scene = Scene(Plan(shots=shots), cues, 12, "paper",
                       [{"start": 0, "lines": ["示例字幕"]}])
         self.assertLess(scene.camera_at(11.5)[2], scene.camera_at(9.4)[2])

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from director import ProductionError, Script, Settings, direct, rehearsal
+from director import ProductionError, Script, Settings, direct, headline, rehearsal
 from render import Scene, render
 from speech import align, speak
 
@@ -95,19 +95,23 @@ def produce(script, config, folder):
         audio = folder / "voice.mp3"
         update(stage="AI 导演正在设计分镜" if config else "正在按规则拆分文案", progress=6)
         plan = direct(script.text, config) if config else rehearsal(script.text)
+        if not script.title:
+            update(stage="正在拟定封面标题", progress=20)
+        title = script.title or headline(script.text, config)
         update(stage="正在生成中文配音", progress=23)
         words, duration = speak(script, audio)
         update(stage="正在同步关键词、镜头与字幕", progress=36)
         cues, captions = align(plan, words, duration)
-        scene = Scene(plan, cues, duration, script.style, captions)
-        storyboard = {"plan": plan.model_dump(), "cues": cues, "duration": duration,
+        scene = Scene(plan, cues, duration, script.style, captions, title)
+        scene.save_cover(folder / "cover.png")
+        storyboard = {"plan": plan.model_dump(), "cues": cues, "duration": duration, "title": title,
                       "style": script.style, "words": words, "captions": captions}
         (folder / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), "utf8")
         temp = folder / "rendering.mp4"
         render(scene, audio, temp, duration, lambda p: update(stage="正在渲染动态画布", progress=40+int(p*58)))
         update(stage="正在导出 MP4", progress=99)
         temp.replace(folder / "video.mp4")
-        result = {"id": folder.name, "script": script.model_dump(), "duration": duration,
+        result = {"id": folder.name, "script": script.model_dump(), "duration": duration, "title": title,
                   "created": datetime.now().isoformat(timespec="seconds"), "count": len(scene.nodes)}
         (folder / "result.tmp").write_text(json.dumps(result, ensure_ascii=False), "utf8")
         (folder / "result.tmp").replace(folder / "result.json")
@@ -168,6 +172,14 @@ def movie(uid: UUID):
 @app.get("/api/works/{uid}/video")
 def video(uid: UUID):
     return FileResponse(movie(uid), media_type="video/mp4")
+
+
+@app.get("/api/works/{uid}/cover")
+def cover(uid: UUID):
+    path = OUTPUT / uid.hex / "cover.png"
+    if not path.is_file():
+        return error("该作品没有封面图。", 404)
+    return FileResponse(path, media_type="image/png")
 
 
 @app.post("/api/works/{uid}/reveal")

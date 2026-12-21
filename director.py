@@ -147,7 +147,7 @@ relation 是与上一项的关系：start 开篇、cause 因果、turn 转折、
 direction 为场景相对位置：left 左、right 右、down 下、rise 右上、fall 右下。优先向下展开，转折可换方向。
 mark 选择手绘强调：circle 核心观点、underline 定义、wave 疑问、highlight 重点、arrow 因果、double 结论。
 icon 选择隐喻插图：idea 灵感、target 目标、plane 行动、sprout 成长、mountain 挑战、knot 困惑。
-camera 控制当前关键词的运动：push 轻推、pull 轻微拉远、hold 定格、glide 跟移，不要用镜头同时容纳前后两个关键词。视频结尾会自动拉远展示整张关键词图。
+camera 控制当前关键词的运动：push 轻推、pull 轻微拉远、hold 定格、glide 跟移，不要用镜头同时容纳前后两个关键词。结尾聚焦最后一个场景。
 weight 为 1/2/3 的整数强调级别；hold 为 0.15~0.75 的小数，越大镜头越早停稳。给观众留出阅读时间。"""
 
 

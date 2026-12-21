@@ -144,7 +144,7 @@ class DirectionTests(unittest.TestCase):
         self.assertEqual(at(8.9), at(11))
         self.assertNotEqual(at(11), at(12.2))
 
-    def test_only_explicit_comparisons_share_a_scene_and_finale_shows_overview(self):
+    def test_close_beats_share_scenes_and_ending_stays_on_last_scene(self):
         shots = [
             Shot(segment="开篇观点，", focus="开篇", relation="start", direction="down",
                  mark="circle", icon="idea", camera="push", weight=3, hold=.6),
@@ -158,13 +158,14 @@ class DirectionTests(unittest.TestCase):
                  mark="double", icon="plane", camera="pull", weight=3, hold=.7),
         ]
         cues = [{"start": t, "accent": t} for t in (.1, 1.5, 4, 4.7, 8)]
-        nodes = layout(Plan(shots=shots), cues, 12)
-        self.assertEqual([[beat.shot.focus for beat in node.beats] for node in nodes],
-                         [["开篇", "原因"], ["推进", "另一面"], ["结论"]])
         scene = Scene(Plan(shots=shots), cues, 12, "paper",
-                      [{"start": 0, "lines": ["示例字幕"]}])
-        self.assertLess(scene.camera_at(11.5)[2], scene.camera_at(9.4)[2])
-        scene.frame(11.5)
+                      [{"start": 0, "lines": ["示例字幕"]}, {"start": 11, "lines": ["最后一句"]}])
+        self.assertEqual([[beat.shot.focus for beat in node.beats] for node in scene.nodes],
+                         [["开篇", "原因"], ["推进", "另一面"], ["结论"]])
+        settled = scene.frame(9).copy()
+        last = scene.frame(12-1/FPS)
+        self.assertTrue((settled[:1470] == last[:1470]).all())
+        self.assertFalse((settled[1470:] == last[1470:]).all())
 
     def test_rehearsal_preserves_unpunctuated_and_short_phrases(self):
         for text in ["因为坚持，所以改变。", "笔记"*2400, "一、\n先行动，再思考！"]:

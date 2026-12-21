@@ -118,16 +118,6 @@ def camera(nodes, starts, t):
     return mix(x, u, p) + bend*arc, mix(y, v, p), mix(z, w, p)*(1-.06*arc)
 
 
-def overview_camera(nodes):
-    points = [point for node in nodes for point in node.positions()]
-    left = min(x for x, _ in points) - 330
-    right = max(x for x, _ in points) + 330
-    top = min(y for _, y in points) - 380
-    bottom = max(y for _, y in points) + 380
-    z = min(.96, 720/(right-left), 980/(bottom-top))
-    return (left+right)/2, (top+bottom)/2, z
-
-
 def connect(c, a, b, theme, t, opacity):
     color = theme[4] if b.shot.relation in ("turn", "cause") else theme[3]
     p = ease((t-b.start+.22)/.88)
@@ -224,11 +214,6 @@ class Scene:
         self.nodes = layout(plan, cues, duration)
         self.starts = [n.start for n in self.nodes]
         self.duration = duration
-        self.overview_start = min(
-            max(0, duration-.65),
-            max(self.nodes[-1].start+1.4, duration-2.8),
-        )
-        self.overview = overview_camera(self.nodes)
         self.captions = captions
         self.caption_starts = [caption["start"] for caption in captions]
         self.theme = THEMES[style]
@@ -237,10 +222,7 @@ class Scene:
         self.dots = [skia.Point(x, y) for y in range(-1800, 1872, 36) for x in range(-1080, 1152, 36)]
 
     def camera_at(self, t):
-        x, y, z = camera(self.nodes, self.starts, t)
-        p = ease((t-self.overview_start)/.9)
-        return tuple(mix(current, target, p)
-                     for current, target in zip((x, y, z), self.overview))
+        return camera(self.nodes, self.starts, t)
 
     def cover(self):
         c = self.surface.getCanvas()
@@ -312,28 +294,20 @@ class Scene:
         current = max(0, bisect_right(self.starts, t+.65)-1)
         node = self.nodes[current]
         p = transition(node, t) if current else 1
-        if t >= self.overview_start:
-            visible = [i for i, n in enumerate(self.nodes) if t >= n.start-.5]
-            for i in visible:
-                if i:
-                    connect(c, self.nodes[i-1], self.nodes[i], self.theme, t, 1)
-            for i in visible:
-                cluster(c, self.nodes[i], self.theme, t, i, 1)
-        else:
-            for i in range(max(0, current-1), current+1):
-                n = self.nodes[i]
-                opacity = 1 if i == current else 1-p
-                if not opacity:
-                    continue
-                if i == current and i:
-                    connect(c, self.nodes[i-1], n, self.theme, t, 1)
-                if opacity < 1:
-                    bounds = skia.Rect.MakeXYWH(n.x-370, n.y-385, 740, 770)
-                    c.saveLayerAlpha(bounds, round(255*opacity))
-                decoration = 1 if i == current else 0
-                cluster(c, n, self.theme, t, i, decoration)
-                if opacity < 1:
-                    c.restore()
+        for i in range(max(0, current-1), current+1):
+            n = self.nodes[i]
+            opacity = 1 if i == current else 1-p
+            if not opacity:
+                continue
+            if i == current and i:
+                connect(c, self.nodes[i-1], n, self.theme, t, 1)
+            if opacity < 1:
+                bounds = skia.Rect.MakeXYWH(n.x-370, n.y-385, 740, 770)
+                c.saveLayerAlpha(bounds, round(255*opacity))
+            decoration = 1 if i == current else 0
+            cluster(c, n, self.theme, t, i, decoration)
+            if opacity < 1:
+                c.restore()
         c.restore()
         # Screen-space captions must never inherit the camera transform.
         c.drawRect(skia.Rect.MakeLTRB(0, 1470, WIDTH, HEIGHT), paint(bg))

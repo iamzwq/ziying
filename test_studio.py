@@ -147,9 +147,9 @@ class CaptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, \
                 patch("app.speak", return_value=(spoken(script.text), 5)), patch("app.render", fake_render), \
                 patch.object(app, "active", {"status": "running"}):
-            folder = Path(root) / "work"
-            app.produce(script, None, folder)
+            app.produce(script, None, Path(root) / "0")
             self.assertEqual(app.active["status"], "done", app.active)
+            folder = next(Path(root).iterdir())
             story = json.loads((folder / "storyboard.json").read_text("utf8"))
             self.assertTrue((folder / "cover.png").is_file())
         self.assertEqual(rendered, [("Scene", "voice.mp3")])
@@ -203,9 +203,9 @@ class TheaterTests(unittest.TestCase):
                 patch("app.speak", return_value=(words, 3.5)), patch("app.render", fake_render), \
                 patch("theater.soundtrack", lambda *args: args[-1].write_bytes(b"mix")), \
                 patch.object(app, "active", {"status": "running"}):
-            folder = Path(root) / "work"
-            app.produce(script, None, folder)
+            app.produce(script, None, Path(root) / "0")
             self.assertEqual(app.active["status"], "done", app.active)
+            folder = next(Path(root).iterdir())
             story = json.loads((folder / "storyboard.json").read_text("utf8"))
             self.assertTrue((folder / "cover.png").is_file())
         self.assertEqual(rendered, [("Stage", "mix.wav")])
@@ -230,13 +230,28 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(response.json()["script"]["voice"], "Yunxi")
             self.assertEqual(worker.call_args.kwargs["args"][0].voice, "Yunxi")
 
+    def test_work_folders_are_named_after_titles_without_overwriting(self):
+        script = Script(text="困住我们的是想得太多。", title='a/b:"老实"？', ai=False)
+        ids = ["1" * 32, "2" * 32]
+
+        def fake_render(scene, audio, output, duration, progress):
+            output.write_bytes(output.parent.name.encode())
+
+        with patch("app.speak", return_value=(spoken(script.text), 5)), patch("app.render", fake_render), \
+                patch.object(app, "active", {"status": "running"}):
+            for uid in ids:
+                app.produce(script, None, app.OUTPUT / uid)
+        for uid, folder in zip(ids, ["ab老实？", "ab老实？ (2)"]):
+            self.assertEqual(self.client.get(f"/api/works/{uid}/video").content, folder.encode())
+        self.assertEqual(app.new_folder(app.OUTPUT, "CON").name, "_CON")
+
     def test_deleting_a_work_removes_its_folder_or_leaves_it_whole(self):
         uid = "0" * 32
-        folder = app.OUTPUT / uid
+        folder = app.OUTPUT / "标题"
         folder.mkdir(parents=True)
-        files = [folder / "video.mp4", folder / "storyboard.json"]
-        for path in files:
-            path.write_bytes(b"data")
+        files = [folder / "video.mp4", folder / "result.json"]
+        files[0].write_bytes(b"data")
+        files[1].write_text(json.dumps({"id": uid}), "utf8")
         url = f"/api/works/{uid}/delete"
         self.assertEqual(self.client.post(url, headers={"X-Ziying": ""}).status_code, 403)
         with patch.object(app, "active", {"id": uid, "status": "running"}):
@@ -287,7 +302,8 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(job["status"], "done", job)
             self.assertEqual(model.call_args_list[0].args[0], self.config["base"]+"/chat/completions")
         result = self.client.get("/api/works").json()[0]
-        story = json.loads((app.OUTPUT / result["id"] / "storyboard.json").read_text("utf8"))
+        folder = next(app.OUTPUT.iterdir())
+        story = json.loads((folder / "storyboard.json").read_text("utf8"))
         scene = Scene(plan, TEXT, story["words"], story["duration"], "paper")
         self.assertEqual(result["count"], len(scene.nodes))
         uid = result["id"]
@@ -296,10 +312,10 @@ class ServiceTests(unittest.TestCase):
         self.assertIn(b"ftyp", media.content)
         with patch("app.subprocess.Popen") as explorer:
             self.client.post(f"/api/works/{uid}/reveal", json={}).raise_for_status()
-            self.assertIn(str(app.OUTPUT / uid / "video.mp4"), explorer.call_args.args[0])
+            self.assertIn(str(folder / "video.mp4"), explorer.call_args.args[0])
         streams = json.loads(subprocess.check_output([
             "ffprobe", "-v", "error", "-show_streams", "-of", "json",
-            str(app.OUTPUT / uid / "video.mp4")
+            str(folder / "video.mp4")
         ]))["streams"]
         video, audio = streams
         self.assertEqual((video["width"], video["height"], video["codec_name"], audio["codec_name"]),

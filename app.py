@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -92,10 +93,31 @@ def update(**fields):
         active.update(fields)
 
 
+def new_folder(root, title):
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip(" .") or "未命名"
+    if re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name, re.IGNORECASE):
+        name = "_" + name
+    folder, number = root / name, 1
+    while True:
+        try:
+            folder.mkdir(parents=True)
+            return folder
+        except FileExistsError:
+            number += 1
+            folder = root / f"{name} ({number})"
+
+
+def work_folder(uid: UUID):
+    # Folders are named after titles, so a work is found by the id it recorded.
+    for path in OUTPUT.glob("*/result.json"):
+        if json.loads(path.read_text("utf8"))["id"] == uid.hex:
+            return path.parent
+    raise ProductionError("找不到成片，文件可能已被移动。")
+
+
 def produce(script, config, folder):
+    uid = folder.name
     try:
-        folder.mkdir(parents=True)
-        audio = folder / "voice.mp3"
         acting = script.style == "theater"
         choosing = "AI 导演正在设计分镜" if acting else "AI 正在挑选重点词"
         update(stage=choosing if config else "正在按规则拆分文案", progress=6)
@@ -107,6 +129,8 @@ def produce(script, config, folder):
             update(stage="正在拟定封面标题", progress=20)
         title = script.title or headline(script.text, config)
         update(stage="正在生成中文配音", progress=23)
+        folder = new_folder(folder.parent, title)
+        audio = folder / "voice.mp3"
         words, duration = speak(script, audio)
         storyboard = {"plan": plan.model_dump(), "duration": duration, "title": title,
                       "style": script.style, "script": script.text, "words": words}
@@ -126,7 +150,7 @@ def produce(script, config, folder):
         render(scene, soundtrack, temp, duration, lambda p: update(stage=label, progress=40+int(p*58)))
         update(stage="正在导出 MP4", progress=99)
         temp.replace(folder / "video.mp4")
-        result = {"id": folder.name, "script": script.model_dump(), "duration": duration, "title": title,
+        result = {"id": uid, "script": script.model_dump(), "duration": duration, "title": title,
                   "created": datetime.now().isoformat(timespec="seconds"), "count": len(scene.nodes)}
         (folder / "result.tmp").write_text(json.dumps(result, ensure_ascii=False), "utf8")
         (folder / "result.tmp").replace(folder / "result.json")
@@ -178,7 +202,7 @@ def works():
 
 
 def movie(uid: UUID):
-    video = OUTPUT / uid.hex / "video.mp4"
+    video = work_folder(uid) / "video.mp4"
     if not video.is_file():
         raise ProductionError("找不到成片，文件可能已被移动。")
     return video
@@ -191,7 +215,7 @@ def video(uid: UUID):
 
 @app.get("/api/works/{uid}/cover")
 def cover(uid: UUID):
-    path = OUTPUT / uid.hex / "cover.png"
+    path = work_folder(uid) / "cover.png"
     if not path.is_file():
         return error("该作品没有封面图。", 404)
     return FileResponse(path, media_type="image/png")
@@ -209,13 +233,13 @@ def delete(uid: UUID):
     with lock:
         if active and active["id"] == uid.hex and active["status"] == "running":
             return error("该作品正在生成，请等待完成。", 409)
-    movie(uid)
+    folder = movie(uid).parent
     trash = OUTPUT / f"{uid.hex}.deleting"
     # Windows refuses to rename a folder with open files, so a busy work is left intact
     # rather than half deleted. The retries cover a preview stream that is still closing.
     for attempt in range(10):
         try:
-            (OUTPUT / uid.hex).rename(trash)
+            folder.rename(trash)
             break
         except PermissionError:
             if attempt == 9:

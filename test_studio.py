@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -11,66 +12,83 @@ import httpx
 from fastapi.testclient import TestClient
 
 import app
-from director import Plan, ProductionError, Settings, Shot, direct, headline, rehearsal
+import theater
+from director import Plan, ProductionError, Script, Settings, direct, headline, rehearsal
 from ink import face
-from render import FPS, Scene, camera, layout, render
-from sample import SAMPLE
-from speech import align
+from render import FPS, Scene, render
+
+TEXT = ("停止精神内耗，从行动开始。很多时候，困住我们的，不是问题有多难，而是想得太多，做得太少。\n"
+        "所以，先迈出第一步。行动，才是最好的答案。")
 
 
-class DirectionTests(unittest.TestCase):
-    def test_plan_preserves_breaks_and_rejects_rewrites(self):
-        shots = SAMPLE.shots[:2]
-        text = "\n".join(s.segment for s in shots)
+def plan_of(*words, mark="underline"):
+    return Plan(marks=[{"text": word, "mark": mark} for word in words])
+
+
+def spoken(text):
+    """One narrated character every quarter second."""
+    return [(c, .25*i + .1, .2) for i, c in enumerate(re.findall(r"\w", text))]
+
+
+def shown(screen):
+    return "".join(glyph.char for glyph in screen.glyphs)
+
+
+class CaptionTests(unittest.TestCase):
+    def test_marks_must_quote_the_script_in_order(self):
+        plan = plan_of("精神内耗", "凭空编造", "想得太多", "从行动开始很久", "行", "做得太少", "停止")
+        self.assertEqual([TEXT[a:b] for a, b, _ in plan.spans(TEXT)], ["精神内耗", "想得太多", "做得太少"])
         config = Settings(base="https://example.com/v1", model="test", key="test-only")
-        plan = Plan(shots=shots)
-        with patch.object(Settings, "chat", return_value=f"```json\n{plan.model_dump_json()}\n```"):
-            result = direct(text, config)
-            self.assertEqual("".join(s.segment for s in result.shots), text)
+        reply = f"```json\n{plan_of('精神内耗', mark='sparkles').model_dump_json()}\n```"
+        with patch.object(Settings, "chat", return_value=reply):
+            self.assertEqual(direct(TEXT, config).spans(TEXT)[0][2], "underline")
+        with patch.object(Settings, "chat", return_value=plan_of("凭空编造").model_dump_json()) as model:
             with self.assertRaises(ProductionError):
-                direct(text.replace("停止", "拒绝"), config)
+                direct(TEXT, config)
+        self.assertEqual(model.call_count, 2)
+        old = Plan.model_validate({"shots": [{"segment": TEXT, "focus": "行动", "mark": "double"}]})
+        self.assertEqual(old.spans(TEXT)[0][2], "double")
 
-    def test_timing_preserves_pause_after_spoken_number(self):
-        first = SAMPLE.shots[0].model_copy(update={"segment": "第2次行动。", "focus": "行动"})
-        last = SAMPLE.shots[-1].model_copy(update={"segment": "行动，才是最好的答案。"})
-        plan = Plan(shots=[first, last])
-        words = [("第二次", .1, .6), ("行动", .9, .5), ("行动", 2.5, .5), ("才是最好的答案", 3.2, 1)]
-        cues, captions = align(plan, words, 4.6)
-        self.assertEqual([c["accent"] for c in cues], [.9, 2.5])
-        self.assertEqual([c["start"] for c in captions], [.1, 2.5])
-        cues[1]["accent"] = 2.8
-        nodes = layout(plan, cues, 3.1)
-        self.assertEqual(len(nodes), 1)
-        self.assertEqual([b.accent for b in nodes[0].beats], [.9, 2.8])
+    def test_screens_keep_every_character_and_follow_sentences(self):
+        text = ("你有钱的时候，身边全是朋友；你有本事的时候，到处都是熟人。\n他说：“涨了3.5倍，用 iPhone 15 Pro 拍的。”"
+                + "笔记"*60)
+        scene = Scene(plan_of("有钱", "朋友"), text, spoken(text), 60, "paper")
+        self.assertEqual("".join(map(shown, scene.nodes)),
+                         "你有钱的时候身边全是朋友你有本事的时候到处都是熟人他说“涨了3.5倍用iPhone 15 Pro拍的”" + "笔记"*60)
+        self.assertEqual([shown(s) for s in scene.nodes[:2]], ["你有钱的时候身边全是朋友", "你有本事的时候到处都是熟人"])
+        self.assertTrue(all(len({g.y for g in s.glyphs}) <= 4 for s in scene.nodes))
 
-    def test_keywords_appear_at_accent_and_close_beats_are_retained(self):
-        plan = Plan(shots=SAMPLE.shots[:4])
-        cues = [
-            {"start": .1, "accent": .3},
-            {"start": .9, "accent": 1.5},
-            {"start": 2.1, "accent": 2.9},
-            {"start": 5.1, "accent": 5.75},
-        ]
-        nodes = layout(plan, cues, 5.8)
-        self.assertEqual([len(node.beats) for node in nodes], [3, 1])
-        self.assertEqual([beat.accent for node in nodes for beat in node.beats],
-                         [.3, 1.5, 2.9, 5.75])
-        scene = Scene(plan, cues, 5.8, "paper", [{"start": 0, "lines": ["示例字幕"]}])
-        before = scene.frame(1.49).copy()
-        after = scene.frame(1.5).copy()
-        self.assertFalse((before[:1400] == after[:1400]).all())
+    def test_a_screen_keeps_several_marked_words(self):
+        text = "老实不是优点，而是没有脾气。"
+        scene = Scene(plan_of("老实", "优点", "没有脾气"), text, spoken(text), 5, "paper")
+        self.assertEqual(len(scene.nodes[0].boxes), 3)
+
+    def test_marked_word_lands_whole_on_its_first_syllable(self):
+        text = "困住我们的是想得太多，做得太少。"
+        scene = Scene(plan_of("想得太多", "做得太少"), text, spoken(text), 5, "chalk")
+        screen = scene.nodes[0]
+        words = {}
+        for glyph in screen.glyphs:
+            if glyph.box:
+                words.setdefault(glyph.box.when, []).append(glyph)
+        self.assertEqual(["".join(g.char for g in group) for group in words.values()], ["想得太多", "做得太少"])
+        first = text.index("想")*.25 + .1
+        self.assertAlmostEqual(min(words), first)
+        for when, group in words.items():
+            self.assertEqual({g.when for g in group}, {when})
+            self.assertEqual(len({g.y for g in group}), 1)
+        before = scene.frame(first-.2).copy()
+        self.assertFalse((before == scene.frame(first+.4)).all())
 
     def test_cover_title_and_first_frame(self):
-        text = "".join(s.segment for s in SAMPLE.shots)
         config = Settings(base="https://example.com/v1", model="test", key="test-only")
         with patch.object(Settings, "chat", return_value="标题：「行动，才是答案」。\n解释"):
-            self.assertEqual(headline(text, config), "行动，才是答案")
+            self.assertEqual(headline(TEXT, config), "行动，才是答案")
         with patch.object(Settings, "chat", side_effect=ProductionError("down")):
-            self.assertEqual(headline(text, config), "停止精神内耗，从行动开始")
+            self.assertEqual(headline(TEXT, config), "停止精神内耗，从行动开始")
         self.assertEqual(headline("当你每天都觉得时间不够用的时候，问题往往不在时间。"), "当你每天都觉得时间不够用的时候")
         self.assertEqual(headline("当你每天都觉得时间不够用的时候其实问题往往不在时间"), "当你每天都觉得时间不够用的时")
-        cues = [{"start": i*2.0, "accent": i*2.0+.3} for i in range(len(SAMPLE.shots))]
-        scene = Scene(SAMPLE, cues, 12, "paper", [{"start": 0, "lines": ["示例字幕"]}], "从行动开始")
+        scene = Scene(rehearsal(TEXT), TEXT, spoken(TEXT), 20, "print", "从行动开始")
         written = []
 
         class Encoder:
@@ -99,90 +117,99 @@ class DirectionTests(unittest.TestCase):
         self.assertTrue((written[1] == scene.frame(1/FPS)).all())
         self.assertFalse((written[0] == scene.frame(0)).all())
 
-    def test_fonts_are_found_in_user_folder_or_by_family(self):
-        self.addCleanup(face.cache_clear)
-        with tempfile.TemporaryDirectory() as root:
-            user = Path(root) / "Microsoft" / "Windows" / "Fonts"
-            user.mkdir(parents=True)
-            source = Path(os.environ["WINDIR"]) / "Fonts" / "simkai.ttf"
-            (user / "simkai.ttf").write_bytes(source.read_bytes())
-            face.cache_clear()
-            with patch.dict(os.environ, {"WINDIR": root, "LOCALAPPDATA": root}):
-                self.assertEqual(face("simkai.ttf").getFamilyName(), "KaiTi")
-                self.assertEqual(face("STXINGKA.TTF").getFamilyName(), "STXingkai")
-                self.assertGreaterEqual(face("msyhbd.ttc").fontStyle().weight(), 700)
-                with self.assertRaisesRegex(ProductionError, "missing.ttf"):
-                    face("missing.ttf")
+    def test_unsupported_characters_and_missing_fonts_are_reported(self):
+        with self.assertRaisesRegex(ProductionError, "missing.ttf"):
+            face("missing.ttf")
+        with self.assertRaisesRegex(ValueError, "Unsupported glyph"):
+            Scene(Plan(), "开心\U0001F600", spoken("开心"), 2, "paper")
 
-    def test_full_captions_ignore_camera_and_keyword_boundaries(self):
-        text = "先听我说，别急着下结论。再把这个想法写下来，然后用一个具体的例子验证它。" + "每天向前一步"*8
-        plan = rehearsal(text)
-        cues, captions = align(plan, [(text, .1, 16)], 16.5)
-        self.assertEqual("".join(line for cap in captions for line in cap["lines"]), text)
-        self.assertTrue(all(1 <= len(cap["lines"]) <= 2 and
-                            all(len(line) <= 16 for line in cap["lines"]) for cap in captions))
-        scene = Scene(plan, cues, 16.5, "paper", captions)
-        self.assertGreater(len(scene.nodes), 1)
-        before = scene.frame(.1).copy()
-        during = scene.frame(.5).copy()
-        self.assertFalse((before[:1400] == during[:1400]).all())
-        self.assertTrue((before[1470:] == during[1470:]).all())
-        after = scene.frame(captions[1]["start"])
-        self.assertFalse((before[1470:] == after[1470:]).all())
-
-    def test_camera_holds_while_comparison_is_emphasized(self):
-        cues = [{"start": t, "accent": a} for t, a in
-                [(.1, .5), (4.35, 7.3), (8.31, 8.31), (9.75, 12.2)]]
-        nodes = layout(SAMPLE, cues, 14.78)
-        starts = [n.start for n in nodes]
-        self.assertEqual([b.shot.focus for b in nodes[1].beats], ["想得太多", "做得太少"])
-        self.assertEqual(len(nodes), 3)
-        at = lambda t: camera(nodes, starts, t)
-        for earlier, later in zip(at(3), at(6.65)):
-            self.assertAlmostEqual(earlier, later)
-        self.assertLess(at(6.65)[1], at(7.3)[1])
-        self.assertEqual(at(8.9), at(11))
-        self.assertNotEqual(at(11), at(12.2))
-
-    def test_close_beats_share_scenes_and_ending_stays_on_last_scene(self):
-        shots = [
-            Shot(segment="开篇观点，", focus="开篇", relation="start", direction="down",
-                 mark="circle", icon="idea", camera="push", weight=3, hold=.6),
-            Shot(segment="相关原因，", focus="原因", join=True, relation="cause", direction="down",
-                 mark="arrow", icon="knot", camera="pull", weight=2, hold=.6),
-            Shot(segment="继续推进，", focus="推进", join=True, relation="cause", direction="down",
-                 mark="underline", icon="sprout", camera="pull", weight=2, hold=.6),
-            Shot(segment="另一面。", focus="另一面", join=True, relation="parallel", direction="right",
-                 mark="wave", icon="target", camera="hold", weight=2, hold=.6),
-            Shot(segment="最终结论。", focus="结论", join=True, relation="end", direction="down",
-                 mark="double", icon="plane", camera="pull", weight=3, hold=.7),
-        ]
-        cues = [{"start": t, "accent": t} for t in (.1, 1.5, 4, 4.7, 8)]
-        scene = Scene(Plan(shots=shots), cues, 12, "paper",
-                      [{"start": 0, "lines": ["示例字幕"]}, {"start": 11, "lines": ["最后一句"]}])
-        self.assertEqual([[beat.shot.focus for beat in node.beats] for node in scene.nodes],
-                         [["开篇", "原因"], ["推进", "另一面"], ["结论"]])
-        settled = scene.frame(9).copy()
-        last = scene.frame(12-1/FPS)
-        self.assertTrue((settled[:1470] == last[:1470]).all())
-        self.assertFalse((settled[1470:] == last[1470:]).all())
-
-    def test_rehearsal_preserves_unpunctuated_and_short_phrases(self):
-        for text in ["因为坚持，所以改变。", "笔记"*2400, "一、\n先行动，再思考！"]:
+    def test_rule_marks_quote_the_script(self):
+        for text in [TEXT, "因为坚持，所以改变。", "笔记"*2400, "一、\n先行动，再思考！"]:
             plan = rehearsal(text)
-            self.assertEqual("".join(s.segment for s in plan.shots), text)
-            self.assertTrue(all(s.focus in s.segment for s in plan.shots))
+            self.assertEqual(len(plan.spans(text)), len(plan.marks))
 
-    def test_long_direction_preserves_every_batch_and_caption(self):
+    def test_long_script_is_marked_in_batches(self):
         text = "".join(f"第{i}步，记录今天的进展。\n" for i in range(1, 151)) + "保持专注"*200
         config = Settings(base="https://example.com/v1", model="test", key="test-only")
         with patch.object(Settings, "chat", side_effect=lambda _, part: rehearsal(part).model_dump_json()) as model:
             plan = direct(text, config)
         self.assertGreater(model.call_count, 1)
-        self.assertGreater(len(plan.shots), 100)
-        self.assertEqual("".join(s.segment for s in plan.shots), text)
-        _, captions = align(plan, [(text, .1, 600)], 601)
-        self.assertEqual("".join(line for c in captions for line in c["lines"]), text)
+        self.assertGreater(len(plan.spans(text)), 100)
+
+    def test_canvas_job_saves_replayable_storyboard(self):
+        script = Script(text="困住我们的是想得太多，做得太少。", style="print", ai=False)
+        rendered = []
+
+        def fake_render(scene, audio, output, duration, progress):
+            rendered.append((type(scene).__name__, audio.name))
+            output.write_bytes(b"video")
+
+        with tempfile.TemporaryDirectory() as root, \
+                patch("app.speak", return_value=(spoken(script.text), 5)), patch("app.render", fake_render), \
+                patch.object(app, "active", {"status": "running"}):
+            folder = Path(root) / "work"
+            app.produce(script, None, folder)
+            self.assertEqual(app.active["status"], "done", app.active)
+            story = json.loads((folder / "storyboard.json").read_text("utf8"))
+            self.assertTrue((folder / "cover.png").is_file())
+        self.assertEqual(rendered, [("Scene", "voice.mp3")])
+        Scene(Plan.model_validate(story["plan"]), story["script"], story["words"], story["duration"], story["style"])
+
+
+class TheaterTests(unittest.TestCase):
+    def test_storyboard_keeps_text_and_tolerates_unknown_values(self):
+        text = "你让一步，别人就想再进一步。\n所以，先守住底线。"
+        play = theater.Play.model_validate({"beats": [
+            {"segment": "你让一步，别人就想再进一步", "set": "rooftop",
+             "cues": [{"at": "进一步", "who": "other", "do": "sprint"}]},
+            {"segment": "所以，先守住底线。"},
+        ]}).check(text)
+        self.assertEqual("".join(b.segment for b in play.beats), text)
+        first = play.beats[0]
+        self.assertEqual((first.set, first.cues[0].do, [a.who for a in first.cast]),
+                         ("street", "react", ["other"]))
+        for script in (text, "坚持每天记录一点点。" * 20, "……开始！！！\n\n。。。", "笔记"*200):
+            self.assertEqual("".join(b.segment for b in theater.rules(script).beats), script)
+
+    def test_actions_start_when_their_word_is_spoken(self):
+        play = theater.Play(beats=[dict(
+            segment="你让一步，别人就拿走面包。", cast=[{"who": "hero"}, {"who": "other"}],
+            cues=[{"at": "让一步", "who": "hero", "do": "step_back"},
+                  {"at": "拿走", "who": "other", "do": "take", "item": "bread"}])])
+        words = [("你", .2, .2), ("让一步", 1.0, .6), ("别人就", 3.0, .6), ("拿走", 5.0, .4), ("面包", 5.4, .4)]
+        stage = theater.Stage(play, words, 8)
+        scene = stage.scenes[0]
+        before, _ = stage.snapshot(scene, .8)
+        self.assertEqual((before["hero"].dx, before["hero"].hold), (0, "bread"))
+        stepped, _ = stage.snapshot(scene, 2.5)
+        self.assertLess(stepped["hero"].dx, -40)
+        self.assertEqual(stepped["other"].hold, "none")
+        taken, _ = stage.snapshot(scene, 7)
+        self.assertEqual((taken["hero"].hold, taken["other"].hold), ("none", "bread"))
+        frame = stage.frame(6).copy()
+        stage.frame(1)
+        self.assertTrue((stage.frame(6) == frame).all())
+
+    def test_theater_job_saves_replayable_storyboard(self):
+        script = Script(text="你让一步，别人就想再进一步。", style="theater", ai=False)
+        words = [(script.text[:4], .1, 1), (script.text[5:-1], 1.4, 1.5)]
+        rendered = []
+
+        def fake_render(scene, audio, output, duration, progress):
+            rendered.append((type(scene).__name__, audio.name))
+            output.write_bytes(b"video")
+
+        with tempfile.TemporaryDirectory() as root, \
+                patch("app.speak", return_value=(words, 3.5)), patch("app.render", fake_render), \
+                patch("theater.soundtrack", lambda *args: args[-1].write_bytes(b"mix")), \
+                patch.object(app, "active", {"status": "running"}):
+            folder = Path(root) / "work"
+            app.produce(script, None, folder)
+            self.assertEqual(app.active["status"], "done", app.active)
+            story = json.loads((folder / "storyboard.json").read_text("utf8"))
+            self.assertTrue((folder / "cover.png").is_file())
+        self.assertEqual(rendered, [("Stage", "mix.wav")])
+        theater.Play.model_validate(story["plan"]).check(script.text)
 
 
 class ServiceTests(unittest.TestCase):
@@ -195,6 +222,31 @@ class ServiceTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(app.app, base_url="http://localhost",
                                                   headers={"X-Ziying": "studio"}))
         self.config = {"base": "http://localhost:9999/v1", "model": "demo", "key": "test-only-key"}
+
+    def test_job_without_voice_uses_yunxi(self):
+        with patch("app.threading.Thread") as worker:
+            response = self.client.post("/api/jobs", json={"text": "你好", "ai": False})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["script"]["voice"], "Yunxi")
+            self.assertEqual(worker.call_args.kwargs["args"][0].voice, "Yunxi")
+
+    def test_deleting_a_work_removes_its_folder_or_leaves_it_whole(self):
+        uid = "0" * 32
+        folder = app.OUTPUT / uid
+        folder.mkdir(parents=True)
+        files = [folder / "video.mp4", folder / "storyboard.json"]
+        for path in files:
+            path.write_bytes(b"data")
+        url = f"/api/works/{uid}/delete"
+        self.assertEqual(self.client.post(url, headers={"X-Ziying": ""}).status_code, 403)
+        with patch.object(app, "active", {"id": uid, "status": "running"}):
+            self.assertEqual(self.client.post(url).status_code, 409)
+        with patch("app.time.sleep"), files[0].open("rb"):
+            self.assertEqual(self.client.post(url).status_code, 409)
+        self.assertTrue(all(path.is_file() for path in files))
+        self.assertEqual(self.client.post(url).status_code, 200)
+        self.assertEqual(list(app.OUTPUT.iterdir()), [])
+        self.assertEqual(self.client.post(url).status_code, 400)
 
     def test_long_script_is_accepted_without_truncation(self):
         text = "坚持行动，记录进步。" * 120
@@ -219,27 +271,25 @@ class ServiceTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("ZIYING_LIVE_TTS") == "1", "requires Edge TTS and FFmpeg")
     def test_full_job_with_model_fixture_and_real_voice(self):
-        plan = Plan(shots=SAMPLE.shots[:2])
-        text = "".join(s.segment for s in plan.shots)
+        plan = plan_of("精神内耗", "想得太多", "做得太少")
         response = httpx.Response(200, json={"choices": [{"message": {"content": plan.model_dump_json()}}]})
         with patch("director.httpx.post", return_value=response) as model:
             self.assertEqual(self.client.post("/api/settings/test", json=self.config).status_code, 200)
             self.client.post("/api/settings", json=self.config).raise_for_status()
-            started = self.client.post("/api/jobs", json={"text": text, "rate": 15})
+            started = self.client.post("/api/jobs", json={"text": TEXT, "rate": 15})
             started.raise_for_status()
-            self.assertEqual(self.client.post("/api/jobs", json={"text": text}).status_code, 409)
+            self.assertEqual(self.client.post("/api/jobs", json={"text": TEXT}).status_code, 409)
             for _ in range(300):
                 job = self.client.get("/api/jobs/current").json()
                 if job["status"] != "running":
                     break
                 time.sleep(.3)
             self.assertEqual(job["status"], "done", job)
-            self.assertEqual(model.call_args.args[0], self.config["base"]+"/chat/completions")
-            self.assertEqual(model.call_args.kwargs["json"]["messages"][-1]["content"], text)
+            self.assertEqual(model.call_args_list[0].args[0], self.config["base"]+"/chat/completions")
         result = self.client.get("/api/works").json()[0]
         story = json.loads((app.OUTPUT / result["id"] / "storyboard.json").read_text("utf8"))
-        self.assertEqual(result["count"], len(layout(plan, story["cues"], story["duration"])))
-        self.assertEqual("".join(line for c in story["captions"] for line in c["lines"]), text)
+        scene = Scene(plan, TEXT, story["words"], story["duration"], "paper")
+        self.assertEqual(result["count"], len(scene.nodes))
         uid = result["id"]
         media = self.client.get(f"/api/works/{uid}/video", headers={"Range": "bytes=0-127"})
         self.assertEqual(media.status_code, 206)

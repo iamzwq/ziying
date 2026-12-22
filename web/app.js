@@ -88,22 +88,46 @@ async function settings() {
 async function library() {
   $('library').hidden = false;
   const works = await api('works');
-  if (!works.length) $('works').textContent = '还没有作品，生成的视频会自动保存在这里。';
+  const showEmpty = () => {
+    if (!$('works').children.length) $('works').textContent = '还没有作品，生成的视频会自动保存在这里。';
+  };
   for (const work of works) {
-    const item = document.createElement('a');
+    const item = document.createElement('div');
     item.className = 'card work';
-    item.href = '/?work=' + work.id;
-    item.innerHTML = '<video muted preload="metadata"></video><div><strong></strong><small></small><small></small></div>';
-    item.querySelector('video').src = `/api/works/${work.id}/video#t=0.8`;
-    if (work.title) item.querySelector('video').poster = `/api/works/${work.id}/cover`;
+    item.innerHTML = '<a><video muted preload="metadata"></video><div><strong></strong><small></small><small></small></div></a>'
+      + `<div class="tools"><button type="button" class="outline open">${icon('folder')}打开文件夹</button>`
+      + `<button type="button" class="outline remove">${icon('trash')}删除</button></div>`;
+    item.querySelector('a').href = '/?work=' + work.id;
+    const video = item.querySelector('video'), source = `/api/works/${work.id}/video#t=0.8`;
+    video.src = source;
+    if (work.title) video.poster = `/api/works/${work.id}/cover`;
+    item.querySelector('.open').onclick = () => api(`works/${work.id}/reveal`, {}).catch(err => notify(err.message));
+    const remove = item.querySelector('.remove');
+    remove.onclick = async () => {
+      if (!confirm('确定删除这个作品吗？\n视频、封面、配音和原稿会从磁盘永久删除，无法恢复。')) return;
+      remove.disabled = true;
+      // Stop loading the video so the server releases the file.
+      video.removeAttribute('src');
+      video.load();
+      try {
+        await api(`works/${work.id}/delete`, {});
+        item.remove();
+        showEmpty();
+      } catch (err) {
+        video.src = source;
+        remove.disabled = false;
+        notify(err.message);
+      }
+    };
     item.querySelector('strong').textContent = work.title ? `${work.title}｜${work.script.text}` : work.script.text;
     item.querySelector('small').textContent = `${time(Math.round(work.duration))} · ${work.count} 个镜头 · ${work.script.ai ? 'AI 导演' : '规则体验'}`;
     item.querySelector('small:last-child').textContent = work.created.replace('T',' ');
     $('works').append(item);
   }
+  showEmpty();
 }
 
-const sample = '停止精神内耗，从行动开始。\n很多时候，困住我们的，不是问题有多难，而是想得太多，做得太少。\n所以，先迈出第一步。行动，才是最好的答案。';
+const sample = '圆明园还在的时候，普通人连进去看一眼，都可能被脊杖、流放。那时候，园子是皇家的，风景是皇家的，连欣赏风景的资格，都不是普通人的。\n\n可等到英法联军一把火烧掉圆明园，口号变了。\n\n从前是闲人免进，如今是国耻，匹夫有责。\n\n守着的时候，百姓没有份；丢掉的时候，百姓有责任。享受荣华富贵的是少数人，承担失去之痛的却是所有人。\n\n平时把百姓挡在门外，出事了却把百姓推到责任面前。园子完好无损的时候，普通人不配靠近；园子化为灰烬的时候，普通人却必须为它感到耻辱。\n\n权利不属于百姓，责任却要百姓一起扛。';
 const movie = $('movie'), seek = $('seek'), audio = new Audio();
 const script = $('script'), rate = $('rate'), voice = $('voice'), title = $('title');
 const style = () => $('editor').elements.style.value;

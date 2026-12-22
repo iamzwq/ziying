@@ -59,13 +59,14 @@ output{color:var(--brand);font-weight:600;font-size:13px}
 .range{gap:11px;color:var(--muted);font-size:12px}
 input[type=range]{appearance:none;margin:0;flex:1;min-width:0;height:5px;cursor:pointer;border-radius:8px;background:linear-gradient(to right,var(--brand) var(--fill,0%),#e8e9f0 var(--fill,0%))}
 input[type=range]::-webkit-slider-thumb{appearance:none;border:3px solid white;background:var(--brand);height:16px;width:16px;border-radius:50%;box-shadow:0 1px 6px #39219058}
-.styles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;text-align:center}
+.styles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;text-align:center}
 .styles label{position:relative;font-size:13px;color:#53556a;cursor:pointer}
 .styles input{position:absolute;opacity:0}
 .tile{display:block;height:clamp(76px,10.8vh,122px);background-size:cover;background-position:center;border-radius:10px;margin-bottom:8px;position:relative;box-shadow:inset 0 0 0 1px #17192f12}
 .paper{background-image:url(paper-tile.png)}
 .chalk{background-image:url(chalk-tile.png)}
 .print{background-image:url(print-tile.png)}
+.theater{background-image:url(theater-tile.png)}
 .tile svg{display:none;position:absolute;top:7px;right:7px;padding:3px;background:var(--brand);color:white;border-radius:50%;stroke-width:3}
 .styles label:has(:checked){color:var(--brand);font-weight:600}
 :checked+.tile{outline:2px solid var(--brand);outline-offset:2px}
@@ -113,7 +114,12 @@ small{display:block;margin-top:7px}
 .error,#feedback.error{color:#bc3838}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:13px 20px;border-radius:12px;box-shadow:0 5px 12px #211e3422;background:#292637;color:white;z-index:3}
 #works{margin-top:24px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
-.work{display:flex;gap:18px;padding:17px;justify-content:flex-start;text-align:left}
+.work{display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:17px;text-align:left}
+.work>a{gap:18px;justify-content:flex-start}
+.tools{display:flex;justify-content:flex-end;gap:10px}
+.tools button{font-size:13px}
+.tools svg{width:15px;height:15px}
+.tools .remove:hover{border-color:#e8b4b4;color:#bc3838}
 .work video{width:90px;height:160px;border-radius:8px;background:#eeeeff;pointer-events:none}
 .work strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .work small{margin-top:14px}

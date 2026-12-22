@@ -1,8 +1,10 @@
 import json
 import logging
 import os
+import shutil
 import subprocess
 import threading
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -17,7 +19,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from director import ProductionError, Script, Settings, direct, headline, rehearsal
 from render import Scene, render
-from speech import align, speak
+from speech import speak
+import theater
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -46,8 +49,8 @@ async def local_only(request: Request, call_next):
         "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
-    if request.url.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
+    # Pages and scripts must be revalidated, or the browser keeps running an outdated studio.
+    response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
     return response
 
 
@@ -93,22 +96,34 @@ def produce(script, config, folder):
     try:
         folder.mkdir(parents=True)
         audio = folder / "voice.mp3"
-        update(stage="AI 导演正在设计分镜" if config else "正在按规则拆分文案", progress=6)
-        plan = direct(script.text, config) if config else rehearsal(script.text)
+        acting = script.style == "theater"
+        choosing = "AI 导演正在设计分镜" if acting else "AI 正在挑选重点词"
+        update(stage=choosing if config else "正在按规则拆分文案", progress=6)
+        if acting:
+            plan = theater.direct(script.text, config) if config else theater.rules(script.text)
+        else:
+            plan = direct(script.text, config) if config else rehearsal(script.text)
         if not script.title:
             update(stage="正在拟定封面标题", progress=20)
         title = script.title or headline(script.text, config)
         update(stage="正在生成中文配音", progress=23)
         words, duration = speak(script, audio)
-        update(stage="正在同步关键词、镜头与字幕", progress=36)
-        cues, captions = align(plan, words, duration)
-        scene = Scene(plan, cues, duration, script.style, captions, title)
+        storyboard = {"plan": plan.model_dump(), "duration": duration, "title": title,
+                      "style": script.style, "script": script.text, "words": words}
+        if acting:
+            update(stage="正在编排角色动作与音效", progress=36)
+            scene = theater.Stage(plan, words, duration, title)
+            soundtrack = folder / "mix.wav"
+            theater.soundtrack(audio, *scene.sounds(), soundtrack)
+        else:
+            update(stage="正在排版大字幕与标注", progress=36)
+            scene = Scene(plan, script.text, words, duration, script.style, title)
+            soundtrack = audio
         scene.save_cover(folder / "cover.png")
-        storyboard = {"plan": plan.model_dump(), "cues": cues, "duration": duration, "title": title,
-                      "style": script.style, "words": words, "captions": captions}
         (folder / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), "utf8")
         temp = folder / "rendering.mp4"
-        render(scene, audio, temp, duration, lambda p: update(stage="正在渲染动态画布", progress=40+int(p*58)))
+        label = "正在渲染动画" if acting else "正在渲染大字幕"
+        render(scene, soundtrack, temp, duration, lambda p: update(stage=label, progress=40+int(p*58)))
         update(stage="正在导出 MP4", progress=99)
         temp.replace(folder / "video.mp4")
         result = {"id": folder.name, "script": script.model_dump(), "duration": duration, "title": title,
@@ -186,6 +201,27 @@ def cover(uid: UUID):
 def reveal(uid: UUID):
     path = movie(uid)
     subprocess.Popen(f'explorer.exe /select,"{path}"', executable=str(Path(os.environ["WINDIR"]) / "explorer.exe"))
+    return {"ok": True}
+
+
+@app.post("/api/works/{uid}/delete")
+def delete(uid: UUID):
+    with lock:
+        if active and active["id"] == uid.hex and active["status"] == "running":
+            return error("该作品正在生成，请等待完成。", 409)
+    movie(uid)
+    trash = OUTPUT / f"{uid.hex}.deleting"
+    # Windows refuses to rename a folder with open files, so a busy work is left intact
+    # rather than half deleted. The retries cover a preview stream that is still closing.
+    for attempt in range(10):
+        try:
+            (OUTPUT / uid.hex).rename(trash)
+            break
+        except PermissionError:
+            if attempt == 9:
+                return error("文件正在被使用，请关闭播放器或预览页面后重试。", 409)
+            time.sleep(.2)
+    shutil.rmtree(trash)
     return {"ok": True}
 
 

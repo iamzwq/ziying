@@ -3,198 +3,39 @@ import re
 import subprocess
 from bisect import bisect_right
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import skia
 
-from director import Plan, ProductionError, Shot
-from ink import annotation, curve, paint, rays, sketch, star, text
+from director import Plan, ProductionError
+from ink import annotation, curve, face, paint, star, text
+from speech import letters, timeline
 
 FPS = 30
 WIDTH, HEIGHT = 1080, 1920
+LINE_CHARS, SCREEN_LINES, SCREEN_LETTERS = 9, 4, 24
+SCREEN_MARKS = 4
 
-# background, guide, ink, emphasis, pencil, marker, title font, body font
+# background, guide, ink, emphasis, pencil, marker, caption font, small font
 THEMES = {
     "paper": (0xFFFCF3, 0xDCD8CB, 0x1B1E28, 0x224DDE, 0xF34A32, 0xFFE354,
-              "STXINGKA.TTF", "simkai.ttf"),
+              "MaShanZheng-Regular.ttf", "LXGWWenKaiLite-Medium.ttf"),
     "chalk": (0x162E2D, 0x284340, 0xF6F6EB, 0xFFDD68, 0xFF987B, 0x357A6A,
-              "simkai.ttf", "simkai.ttf"),
+              "LXGWWenKaiLite-Medium.ttf", "LXGWWenKaiLite-Medium.ttf"),
     "print": (0xF8F5F0, 0xE8E1DB, 0x211D20, 0xC42B20, 0xD93928, 0xF3C7A2,
-              "STZHONGS.TTF", "msyhbd.ttc"),
+              "NotoSerifSC-Bold.otf", "NotoSansSC-Bold.otf"),
 }
+FALLBACK_FONT = "NotoSansSC-Bold.otf"
+BREAKS = "，。！？；：,.!?;:\n"
+SENTENCE_ENDS = "。！？；.!?;\n"
+CLOSERS = "”’」』）】》"
 
 
 def ease(v):
     v = min(1, max(0, v))
     return v * v * (3 - 2*v)
-
-
-def mix(a, b, p):
-    return a + (b-a) * p
-
-
-@dataclass
-class Beat:
-    shot: Shot
-    accent: float
-
-
-@dataclass
-class Node:
-    beats: list[Beat]
-    x: int
-    y: int
-    start: float
-
-    @property
-    def shot(self):
-        return self.beats[0].shot
-
-    def positions(self):
-        if len(self.beats) == 1:
-            return [(self.x, self.y)]
-        if len(self.beats) == 2:
-            return [(self.x-174, self.y), (self.x+174, self.y)]
-        return [(self.x-174, self.y-85), (self.x+174, self.y-85), (self.x, self.y+120)]
-
-
-def layout(plan: Plan, cues, duration):
-    steps = {"right": (740, 0), "left": (-740, 0), "down": (0, 510),
-             "rise": (640, -510), "fall": (110, 510)}
-    nodes = []
-    x = y = 0
-    for s, cue in zip(plan.shots, cues, strict=True):
-        start = cue["accent"]
-        beat = Beat(s, cue["accent"])
-        if nodes:
-            group = nodes[-1]
-            elapsed = start-group.start
-            paired = s.join and s.relation in ("parallel", "turn")
-            has_room = len(group.beats) < 3
-            if has_room and ((paired and elapsed <= 8) or elapsed < 3.5):
-                group.beats.append(beat)
-                continue
-            options = [steps[s.direction], *steps.values(), (-110, 510), (0, -510)]
-            for distance in range(1, len(nodes)+2):
-                for dx, dy in options:
-                    u, v = x + distance*dx, y + distance*dy
-                    if all(abs(u - n.x) >= 680 or abs(v - n.y) >= 500 for n in nodes):
-                        break
-                else:
-                    continue
-                x, y = u, v
-                break
-        nodes.append(Node([beat], x, y, start))
-    return nodes
-
-
-def transition(b, t):
-    length = 1.5 - .6*b.shot.hold
-    return ease((t - b.start + .65) / length)
-
-
-def camera(nodes, starts, t):
-    def framing(index):
-        node = nodes[index]
-        if not index:
-            z = 1 if node.shot.camera != "push" else .93 + .07*ease(t/1.5)
-            return node.x, node.y-80, z
-        if node.shot.camera == "pull":
-            return node.x, node.y+60, .94
-        if node.shot.camera == "glide":
-            drift = ease((t-node.start+.5)/1.6)
-            return node.x+mix(-26, 0, drift), node.y+60, .97
-        return node.x, node.y+60, 1.05 if node.shot.camera == "push" else 1
-
-    i = max(0, bisect_right(starts, t+.65)-1)
-    if not i:
-        return framing(0)
-    p = transition(nodes[i], t)
-    x, y, z = framing(i-1)
-    u, v, w = framing(i)
-    arc = 4*p*(1-p)
-    bend = -24 if nodes[i].shot.relation == "turn" else 18
-    return mix(x, u, p) + bend*arc, mix(y, v, p), mix(z, w, p)*(1-.06*arc)
-
-
-def connect(c, a, b, theme, t, opacity):
-    color = theme[4] if b.shot.relation in ("turn", "cause") else theme[3]
-    p = ease((t-b.start+.22)/.88)
-    parents, children = a.positions()[:2], b.positions()[:2]
-    if len(a.beats) == 3:
-        parents = a.positions()[2:]
-    # Split or converge the branches instead of moving between sibling words.
-    for i in range(max(len(parents), len(children))):
-        x, y = parents[i % len(parents)]
-        u, v = children[i % len(children)]
-        if a.y == b.y:
-            if i:
-                break
-            sign = 1 if b.x > a.x else -1
-            x, u = a.x+sign*315, b.x-sign*315
-            y, v = a.y, b.y
-            control = ((x+u)/2, y+50)
-        else:
-            sign = 1 if v > y else -1
-            y += sign*(137 if len(parents) == 1 else 93)
-            v -= sign*(118 if len(children) == 1 else 84)
-            control = (u + (40 if x == u else 0), (v+y)/2)
-        curve(c, [(x, y), (*control, u, v)], color, 5, p*1.18, opacity)
-        c.save()
-        c.translate(u, v)
-        c.rotate(math.degrees(math.atan2(v-control[1], u-control[0])))
-        curve(c, [(-28, -14), (0, 0), (-27, 15)], color, 6, p*5-4, opacity)
-        c.restore()
-
-
-def keyword(c, beat, theme, t, compact, index):
-    _, _, black, blue, red, yellow, title, _ = theme
-    s = beat.shot
-    if t < beat.accent:
-        return
-    limit = 274 if compact else 514
-    size = [0, 122, 146, 166][s.weight] * (.64 if compact else 1)
-    a = ease((t-beat.accent+.09)/.44)
-    draw = ease((t-beat.accent-.1)/.67)
-    c.save()
-    if theme != THEMES["print"]:
-        c.rotate([-3, 2, -1.5, 3][index % 4])
-    c.scale(.94+.06*a, .94+.06*a)
-    h = min(size, limit / len(s.focus))
-    half = min(limit, size * len(s.focus)) / 2
-    if s.mark == "highlight" or s.weight == 3 and s.mark != "circle":
-        curve(c, [(-half, h*.25), (0, h*.21, half, h*.16)], yellow, h*.43, draw, .92)
-    color = blue if s.weight > 1 else black
-    tint = sum(int(mix((black >> k) & 255, (color >> k) & 255, a)) << k for k in (0, 8, 16))
-    w = text(c, s.focus, title, size, 0, 0, tint, limit, True, h * (.008 + a*s.weight*.007))
-    annotation(c, s.mark, w, h, red, draw)
-    if s.weight > 1 and not compact:
-        rays(c, min(w/2 + 3, 243), -h*.52 - 5, red, draw)
-    c.restore()
-
-
-def cluster(c, node, theme, t, index, decoration):
-    _, _, ink, blue, red, yellow, _, _ = theme
-    compact = len(node.beats) > 1
-    for j, (beat, (x, y)) in enumerate(zip(node.beats, node.positions())):
-        c.save()
-        c.translate(x, y)
-        keyword(c, beat, theme, t, compact, index+j)
-        if decoration > 0 and len(node.beats) < 3 and t >= beat.accent:
-            if decoration < 1:
-                c.saveLayerAlpha(skia.Rect.MakeXYWH(-330, -360, 660, 700), int(255*decoration))
-            else:
-                c.save()
-            c.translate(0, (-1 if index == 0 else 1)*(160 if compact else 225))
-            scale = .6 if compact else 1.15
-            c.scale(scale, scale)
-            sketch(c, beat.shot.icon, ink, blue, red, yellow, ease((t-beat.accent+.18)/.78))
-            star(c, -194, -70, 26, blue)
-            star(c, 190, 47, 30, yellow)
-            star(c, 216, 20, 14, red)
-            c.restore()
-        c.restore()
 
 
 def title_lines(title):
@@ -207,65 +48,207 @@ def title_lines(title):
     return lines[:3] if len(lines) <= 3 else [*lines[:2], "".join(lines[2:])]
 
 
+def sentences(script, words, times):
+    """Split into [clauses, ends_paragraph]; a character is (char, spoken time, script position)."""
+    word_starts, count = set(), 0
+    for word, *_ in words:
+        word_starts.add(count)
+        count += len(letters(word))
+    result, sentence, clause, boundaries = [], [], [], set()
+    index = 0
+
+    def spoken():
+        return any(letters(c) for c, *_ in clause)
+
+    for i, ch in enumerate(script):
+        around = script[max(0, i-1):i], script[i+1:i+2]
+        if letters(ch):
+            if index in word_starts:
+                boundaries.add(i)
+            clause.append((ch, float(times[min(index, len(times)-1)]), i))
+            index += len(letters(ch))
+        elif ch in BREAKS and not (ch in ".,:" and all(c.isdigit() for c in around)):
+            if spoken():
+                sentence.append(clause)
+                clause = []
+            if ch in SENTENCE_ENDS and sentence:
+                result.append([sentence, False])
+                sentence = []
+            if ch == "\n" and result:
+                result[-1][1] = True
+        elif ch.isspace():
+            if clause and all(c.isascii() and c.isalnum() for c in around):
+                clause.append((" ", clause[-1][1], i))
+        elif ch in CLOSERS and not clause and (sentence or result):
+            previous = (sentence or result[-1][0])[-1]
+            previous.append((ch, previous[-1][1], i))
+        else:
+            when = clause[-1][1] if clause else float(times[min(index, len(times)-1)])
+            clause.append((ch, when, i))
+    if spoken():
+        sentence.append(clause)
+    if sentence:
+        result.append([sentence, True])
+    return result, boundaries
+
+
+def wrap(chars, boundaries, spans):
+    """Lines of at most LINE_CHARS, cut between words and never inside a marked word."""
+    if len(chars) <= LINE_CHARS:
+        return [chars]
+    cuts = [i for i in range(1, len(chars))
+            if chars[i][2] in boundaries and chars[i][0] not in CLOSERS
+            and not any(a < chars[i][2] < b for a, b, _ in spans)]
+    cut = min(cuts or [len(chars)//2], key=lambda i: abs(i - len(chars)/2))
+    return wrap(chars[:cut], boundaries, spans) + wrap(chars[cut:], boundaries, spans)
+
+
+def paginate(script, words, times, spans):
+    """One sentence per screen, long ones continued: [(lines, ends_paragraph)]."""
+    groups, boundaries = sentences(script, words, times)
+    screens = []
+    for clauses, ends_paragraph in groups:
+        current, count = [], 0
+        for clause in clauses:
+            lines = wrap(clause, boundaries, spans)
+            size = sum(1 for c, *_ in clause if letters(c))
+            if current and (len(current)+len(lines) > SCREEN_LINES or count+size > SCREEN_LETTERS):
+                screens.append((current, False))
+                current, count = [], 0
+            while len(lines) > SCREEN_LINES:
+                screens.append((lines[:SCREEN_LINES-1], False))
+                lines = lines[SCREEN_LINES-1:]
+            current, count = current + lines, count + size
+        screens.append((current, ends_paragraph))
+    return screens
+
+
+@lru_cache(maxsize=4096)
+def font_for(ch, name):
+    for candidate in (name, FALLBACK_FONT):
+        if skia.Font(face(candidate), 10).textToGlyphs(ch)[0]:
+            return candidate
+    raise ValueError("Unsupported glyph")
+
+
+def sized_font(name, size):
+    font = skia.Font(face(name), size)
+    font.setSubpixel(True)
+    font.setHinting(skia.FontHinting.kNone)
+    return font
+
+
+@dataclass
+class Glyph:
+    char: str
+    position: int
+    font: skia.Font
+    x: float
+    y: float
+    width: float
+    when: float
+    box: "Box | None" = None
+
+
+@dataclass
+class Box:
+    mark: str
+    left: float
+    right: float
+    y: float
+    when: float
+
+
+@dataclass
+class Screen:
+    start: float
+    punch: bool
+    size: float
+    glyphs: list[Glyph]
+    boxes: list[Box]
+
+
+def layout(lines, punch, start, spans, name):
+    """Position a screen; a marked word appears whole when its first syllable is spoken."""
+    chars = [c for line in lines for c in line]
+    inside = [s for s in spans if chars[0][2] <= s[0] <= chars[-1][2]]
+    if len(inside) > SCREEN_MARKS:
+        inside = [*inside[:SCREEN_MARKS-1], inside[-1]]
+    measured = [[(ch, when, position, font_for(ch, name)) for ch, when, position in line] for line in lines]
+    measured = [[(*c, sized_font(c[3], 100).measureText(c[0])) for c in line] for line in measured]
+    widest = max(sum(c[4] for c in line) for line in measured)
+    size = min(150 if punch else 132, 940*100/max(1, widest))
+    top = 920 - size*1.6*(len(lines)-1)/2
+    glyphs, boxes = [], []
+    for row, line in enumerate(measured):
+        x = (WIDTH - sum(c[4] for c in line)*size/100)/2
+        for ch, when, position, font, width in line:
+            glyphs.append(Glyph(ch, position, sized_font(font, size), x, top + row*size*1.6, width*size/100, when))
+            x += width*size/100
+        for a, b, mark in inside:
+            part = [g for g in glyphs[-len(line):] if a <= g.position < b]
+            if part:
+                when = next(c[1] for c in chars if c[2] >= a)
+                box = Box(mark, part[0].x, part[-1].x + part[-1].width, part[0].y, when)
+                boxes.append(box)
+                for glyph in part:
+                    glyph.box, glyph.when = box, when
+    return Screen(start, punch, size, glyphs, boxes)
+
+
 class Scene:
-    def __init__(self, plan, cues, duration, style, captions, title=""):
-        self.plan = plan
+    def __init__(self, plan: Plan, script, words, duration, style, title=""):
         self.title = title
-        self.nodes = layout(plan, cues, duration)
-        self.starts = [n.start for n in self.nodes]
         self.duration = duration
-        self.captions = captions
-        self.caption_starts = [caption["start"] for caption in captions]
+        self.style = style
         self.theme = THEMES[style]
+        spans = plan.spans(script)
+        pages = paginate(script, words, timeline(script, words, duration), spans)
+        self.nodes = []
+        for number, (lines, ends_paragraph) in enumerate(pages):
+            start = max(0, lines[0][0][1] - .12) if number else 0
+            self.nodes.append(layout(lines, ends_paragraph or number == len(pages)-1, start, spans,
+                                     self.theme[6]))
+        self.starts = [screen.start for screen in self.nodes]
+        marked = dict.fromkeys(script[a:b] for a, b, _ in spans)
+        self.words = [word for word in marked if word not in title][:3]
         self.pixels = np.empty((HEIGHT, WIDTH, 4), np.uint8)
         self.surface = skia.Surface(self.pixels, skia.ColorType.kBGRA_8888_ColorType)
-        self.dots = [skia.Point(x, y) for y in range(-1800, 1872, 36) for x in range(-1080, 1152, 36)]
 
-    def camera_at(self, t):
-        return camera(self.nodes, self.starts, t)
+    def background(self):
+        c = self.surface.getCanvas()
+        bg, grid = self.theme[:2]
+        c.clear(0xff000000 | bg)
+        for pos in range(18, HEIGHT, 36):
+            if self.style == "paper":
+                c.drawPoints(skia.Canvas.kPoints_PointMode,
+                             [skia.Point(x, pos) for x in range(18, WIDTH, 36)], paint(grid, 2.4))
+            else:
+                c.drawLine(0, pos, WIDTH, pos, paint(grid, 1.2))
+                if self.style == "chalk" and pos < WIDTH:
+                    c.drawLine(pos, 0, pos, HEIGHT, paint(grid, 1.2))
+        return c
 
     def cover(self):
-        c = self.surface.getCanvas()
-        bg, grid, black, blue, red, yellow, title_font, body_font = self.theme
-        c.clear(0xff000000 | bg)
-        for pos in range(18, max(WIDTH, HEIGHT), 36):
-            if self.theme == THEMES["paper"]:
-                c.drawPoints(skia.Canvas.kPoints_PointMode,
-                             [skia.Point(x, pos) for x in range(18, WIDTH, 36)], paint(grid, 2.2))
-            else:
-                c.drawLine(0, pos, WIDTH, pos, paint(grid, 1))
-                if self.theme == THEMES["chalk"]:
-                    c.drawLine(pos, 0, pos, HEIGHT, paint(grid, 1))
-        c.save()
-        c.translate(WIDTH/2, 470)
-        c.scale(1.45, 1.45)
-        sketch(c, self.plan.shots[0].icon, black, blue, red, yellow, 1)
-        c.restore()
+        c = self.background()
+        _, _, black, blue, red, yellow, caption_font, small_font = self.theme
         lines = title_lines(self.title)
         size = 200 if len(lines) == 1 else 170
-        top = 1010 - (len(lines)-1) * size * .62
-        c.save()
-        if self.theme != THEMES["print"]:
-            c.rotate(-2, WIDTH/2, top)
+        top = 880 - (len(lines)-1) * size * .62
         for i, line in enumerate(lines):
             y = top + i * size * 1.24
-            color = blue if i == len(lines)-1 else black
-            if i == len(lines)-1:
+            last = i == len(lines)-1
+            if last:
                 half = min(460, size * len(line) / 2)
                 curve(c, [(WIDTH/2-half, y+size*.3), (WIDTH/2, y+size*.25, WIDTH/2+half, y+size*.2)],
                       yellow, size*.42, 1, .92)
-            text(c, line, title_font, size, WIDTH/2, y, color, 920, True, size*.018)
-        c.restore()
-        star(c, 150, 760, 34, blue)
-        star(c, 930, 640, 40, yellow)
-        star(c, 960, 700, 18, red)
-        words = []
-        for shot in sorted(self.plan.shots, key=lambda s: -s.weight):
-            if shot.focus not in self.title and shot.focus not in words:
-                words.append(shot.focus)
-        if words:
-            y = top + len(lines) * size * 1.24 + 120
-            text(c, "  ·  ".join(words[:3]), body_font, 64, WIDTH/2, y, red, 900)
+            text(c, line, caption_font, size, WIDTH/2, y, blue if last else black, 920, True, size*.012)
+        star(c, 150, top - size, 34, blue)
+        star(c, 930, top - size*1.3, 40, yellow)
+        star(c, 960, top - size*.9, 18, red)
+        if self.words:
+            text(c, "  ·  ".join(self.words), small_font, 64, WIDTH/2,
+                 top + len(lines) * size * 1.24 + 120, red, 900)
         return self.pixels
 
     def save_cover(self, path):
@@ -273,50 +256,56 @@ class Scene:
         self.surface.makeImageSnapshot().save(str(path), skia.kPNG)
 
     def frame(self, t):
-        c = self.surface.getCanvas()
-        x, y, z = self.camera_at(t)
-        bg, grid = self.theme[:2]
-        c.clear(0xff000000 | bg)
+        c = self.background()
+        _, _, black, blue, red, yellow, _, small_font = self.theme
+        if self.title:
+            width = text(c, self.title, small_font, 46, WIDTH/2, 180, black, 900, alpha=.6)
+            curve(c, [(WIDTH/2-width/2, 222), (WIDTH/2, 214, WIDTH/2+width/2, 219)], red, 5)
+        screen = self.nodes[max(0, bisect_right(self.starts, t)-1)]
+        enter = ease((t-screen.start)/.25) if screen.start else 1
+        size = screen.size
         c.save()
-        c.translate(WIDTH/2, 735)
-        c.scale(z*WIDTH/720, z*WIDTH/720)
-        c.save()
-        c.translate(-x % 36, -y % 36)
-        if self.theme == THEMES["paper"]:
-            c.drawPoints(skia.Canvas.kPoints_PointMode, self.dots, paint(grid, 2.2))
-        else:
-            for pos in range(-1800, 1872, 36):
-                c.drawLine(-1080, pos, 1080, pos, paint(grid, 1))
-                if self.theme == THEMES["chalk"]:
-                    c.drawLine(pos, -1800, pos, 1872, paint(grid, 1))
-        c.restore()
-        c.translate(-x, -y)
-        current = max(0, bisect_right(self.starts, t+.65)-1)
-        node = self.nodes[current]
-        p = transition(node, t) if current else 1
-        for i in range(max(0, current-1), current+1):
-            n = self.nodes[i]
-            opacity = 1 if i == current else 1-p
-            if not opacity:
-                continue
-            if i == current and i:
-                connect(c, self.nodes[i-1], n, self.theme, t, 1)
-            if opacity < 1:
-                bounds = skia.Rect.MakeXYWH(n.x-370, n.y-385, 740, 770)
-                c.saveLayerAlpha(bounds, round(255*opacity))
-            decoration = 1 if i == current else 0
-            cluster(c, n, self.theme, t, i, decoration)
-            if opacity < 1:
+        c.translate(0, 36*(1-enter))
+
+        for box in screen.boxes:
+            if box.mark == "highlight":
+                curve(c, [(box.left-6, box.y-size*.14),
+                          ((box.left+box.right)/2, box.y-size*.2, box.right+6, box.y-size*.16)],
+                      yellow, size*.46, ease((t-box.when)/.3), .9)
+
+        for glyph in screen.glyphs:
+            box = glyph.box
+            alpha = (.16 + .84*ease((t-glyph.when+.08)/.16)) * enter
+            color = blue if box and t >= box.when-.04 else black
+            c.save()
+            if box:
+                # The whole keyword gives one small bounce as it lands.
+                scale = 1 + .08*math.sin(math.pi*min(1, max(0, (t-box.when+.08)/.32)))
+                cx, cy = (box.left+box.right)/2, box.y - size*.36
+                c.translate(cx, cy)
+                c.scale(scale, scale)
+                c.translate(-cx, -cy)
+            c.drawString(glyph.char, glyph.x, glyph.y, glyph.font, paint(color, alpha=alpha))
+            c.drawString(glyph.char, glyph.x, glyph.y, glyph.font, paint(color, size*.012, alpha))
+            c.restore()
+
+        for box in screen.boxes:
+            progress = ease((t-box.when)/.3)
+            if box.mark != "highlight" and progress > 0:
+                c.save()
+                c.translate((box.left+box.right)/2, box.y - size*.36)
+                annotation(c, box.mark, box.right-box.left, size*.96, red, progress)
                 c.restore()
+
+        final = screen.glyphs[-1]
+        grow = ease((t-final.when-.1)/.35) if screen.punch else 0
+        if grow:
+            star(c, 120, screen.glyphs[0].y - size*1.2, 34*grow, blue)
+            star(c, 955, final.y + size*.55, 42*grow, yellow)
+            star(c, 1000, final.y + size*.1, 20*grow, red)
         c.restore()
-        # Screen-space captions must never inherit the camera transform.
-        c.drawRect(skia.Rect.MakeLTRB(0, 1470, WIDTH, HEIGHT), paint(bg))
-        idx = max(0, bisect_right(self.caption_starts, t)-1)
-        lines = self.captions[idx]["lines"]
-        for j, line in enumerate(lines):
-            baseline = 1590 + (j-(len(lines)-1)/2)*78
-            text(c, " ".join(line.split()), "msyhbd.ttc", 58, WIDTH/2, baseline,
-                 self.theme[2], 920)
+        c.drawRect(skia.Rect.MakeXYWH(90, 1760, 900, 6), paint(black, alpha=.15))
+        c.drawRect(skia.Rect.MakeXYWH(90, 1760, 900*min(1, t/self.duration), 6), paint(blue))
         return self.pixels
 
 
@@ -354,8 +343,16 @@ if __name__ == "__main__":
     folder = parser.parse_args().folder
     story = json.loads((folder / "storyboard.json").read_text("utf8"))
     duration = story["duration"]
-    from speech import align
-    plan = Plan.model_validate(story["plan"])
-    captions = story.get("captions") or align(plan, story["words"], duration)[1]
-    scene = Scene(plan, story["cues"], duration, story["style"], captions, story.get("title", ""))
-    render(scene, folder / "voice.mp3", folder / "replay.mp4", duration, lambda p: None)
+    audio = folder / "voice.mp3"
+    if story["style"] == "theater":
+        import theater
+        scene = theater.Stage(theater.Play.model_validate(story["plan"]), story["words"], duration,
+                              story.get("title", ""))
+        theater.soundtrack(audio, *scene.sounds(), folder / "mix.wav")
+        audio = folder / "mix.wav"
+    else:
+        # Works made before the big-caption styles keep the script inside their keyword shots.
+        script = story.get("script") or "".join(shot["segment"] for shot in story["plan"]["shots"])
+        scene = Scene(Plan.model_validate(story["plan"]), script, story["words"], duration, story["style"],
+                      story.get("title", ""))
+    render(scene, audio, folder / "replay.mp4", duration, lambda p: None)

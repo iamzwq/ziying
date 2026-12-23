@@ -213,9 +213,9 @@ def generate(script: Script):
     global active
     config = Settings.load(CONFIG) if script.ai else None
     if script.ai and not config:
-        raise ProductionError("请先在模型设置中配置 AI 导演。")
+        raise ProductionError("请先在设置中配置 AI 导演。")
     if script.voice in QWEN_VOICES and not load_qwen_key():
-        raise ProductionError("请先在模型设置中填写千问配音 API Key。")
+        raise ProductionError("请先在设置中填写千问配音 API Key。")
     with lock:
         if active and active["status"] == "running":
             return error("已有视频正在生成，请等待完成。", 409)

@@ -56,7 +56,12 @@ function fill(input) {
 async function settings() {
   $('settings').hidden = false;
   const form = $('settingsForm');
+  function mark(id, configured) {
+    $(id).textContent = configured ? '已配置' : '未配置';
+    $(id).classList.toggle('on', configured);
+  }
   function populate(config) {
+    mark('aiState', config.configured);
     if (!config.configured) return;
     $('base').value = config.base;
     $('model').value = config.model;
@@ -87,6 +92,7 @@ async function settings() {
 
   const qwen = $('qwenForm');
   function saved(config) {
+    mark('qwenState', config.configured);
     if (!config.configured) return;
     $('qwenKey').value = '';
     $('qwenKey').placeholder = '已加密保存，输入新密钥可替换';
@@ -155,15 +161,22 @@ const sample = '圆明园还在的时候，普通人连进去看一眼，都可�
 const movie = $('movie'), seek = $('seek'), audio = new Audio();
 const script = $('script'), rate = $('rate'), voice = $('voice'), title = $('title');
 const style = () => $('editor').elements.style.value;
+const isQwen = () => voice.value.endsWith('_v3.1');
 let ai = false;
 function draft() {
   return {text:script.value, voice:voice.value, rate:Number(rate.value), style:style(), ai, title:title.value.trim()};
+}
+// Qwen bills ¥1.4 per 10,000 characters and counts each Chinese character twice.
+function price(text) {
+  const yuan = ([...text].length + (text.match(/\p{Script=Han}/gu)?.length || 0)) * 1.4 / 10000;
+  return yuan < .01 ? '不足 ¥0.01' : `约 ¥${yuan.toFixed(2)}`;
 }
 function refresh() {
   const speed = 1+rate.value/100;
   $('speed').textContent = `${speed.toFixed(rate.value%10 ? 2 : 1)}x`;
   $('chars').textContent = script.value.length;
-  $('estimate').textContent = `预计 ${Math.ceil(script.value.trim().length/(4.6*speed))} 秒`;
+  $('estimate').textContent = `预计 ${Math.ceil(script.value.trim().length/(4.6*speed))} 秒`
+    + (isQwen() && script.value.trim() ? ` · 配音${price(script.value.trim())}` : '');
   audio.playbackRate = speed;
   fill(rate);
   try {
@@ -204,10 +217,10 @@ function player() {
   $('listen').onclick = () => {
     if (!audio.paused) return audio.pause();
     movie.pause();
-    const qwen = voice.value.endsWith('_v3.1');
+    const qwen = isQwen();
     audio.src = qwen ? `/api/voices/${voice.value}/sample` : `/static/${voice.value}.mp3`;
     audio.playbackRate = 1+rate.value/100;
-    audio.play().catch(err => notify(qwen ? '试听失败，请检查模型设置中的千问 API Key。' : err.message));
+    audio.play().catch(err => notify(qwen ? '试听失败，请检查设置中的千问 API Key。' : err.message));
   };
   audio.onplay = () => $('listen').innerHTML = icon('pause');
   audio.onpause = () => $('listen').innerHTML = icon('volume');

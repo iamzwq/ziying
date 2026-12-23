@@ -89,7 +89,7 @@ def speak(script: Script, path: Path, key: str | None = None):
 
 def speak_qwen(script: Script, path: Path, key: str | None):
     if not key:
-        raise ProductionError("请先在模型设置中填写千问配音 API Key。")
+        raise ProductionError("请先在设置中填写千问配音 API Key。")
     fixes = [{word: pinyin} for word, pinyin, _ in readings(script.text)]
     pcm, words = bytearray(), []
     # Short requests stay within the service limit; raw PCM joins them without gaps.

@@ -15,7 +15,7 @@
       <a href="/" data-route="/"><i data-icon="studio"></i>创作台</a>
       <a href="/library" data-route="/library"><i data-icon="library"></i>作品库</a>
     </nav>
-    <a class="config" href="/settings" data-route="/settings"><i data-icon="gear"></i>模型设置</a>
+    <a class="config" href="/settings" data-route="/settings"><i data-icon="gear"></i>设置</a>
   </div></header>
   <main class="wrap">
     <section id="studio" hidden>
@@ -110,30 +110,33 @@
     </section>
     <section id="settings" hidden>
       <a class="back" href="/"><i data-icon="back"></i>返回创作台</a>
-      <form class="card" id="settingsForm">
-        <h1>模型设置</h1>
-        <p>连接兼容 OpenAI 的对话模型，启用 AI 导演。</p>
-        <label for="base">API Base URL</label>
-        <input id="base" type="url" required placeholder="https://api.openai.com/v1" autocomplete="off">
-        <small>请求路径将自动追加 /chat/completions</small>
-        <label for="key">API Key</label>
-        <input id="key" type="password" autocomplete="new-password" placeholder="输入 API Key">
-        <small>密钥由 Windows 加密保存在本机服务端，保存后不会回传。</small>
-        <label for="model">Model</label>
-        <input id="model" required placeholder="例如 gpt-4.1-mini" autocomplete="off">
-        <p class="privacy">生成时，文案将发给所选模型和所选配音服务（Microsoft Edge 或千问）。请仅连接你信任的接口。</p>
-        <div class="row"><button type="button" id="test" class="outline">测试连接</button><button class="primary">保存设置</button></div>
-        <div id="feedback" role="status"></div>
-      </form>
-      <form class="card" id="qwenForm">
-        <h1>千问配音（可选）</h1>
-        <p>使用 qwen-audio-3.1-tts-plus 音色时需要，约 ¥1.4 每万字符（一个汉字计 2 个字符）。Edge 音色无需填写。</p>
-        <label for="qwenKey">千问 API Key</label>
-        <input id="qwenKey" type="password" required autocomplete="new-password" placeholder="输入 API Key">
-        <small>仅支持华北 2（北京）地域的 Key，加密保存在本机。</small>
-        <div class="row"><button class="primary">验证并保存</button></div>
-        <div id="qwenFeedback" role="status"></div>
-      </form>
+      <h1>设置</h1>
+      <div class="panels">
+        <form class="card" id="settingsForm">
+          <div class="row"><h2><i data-icon="magic"></i>AI 导演</h2><span class="state" id="aiState">未配置</span></div>
+          <p>连接兼容 OpenAI 的对话模型。</p>
+          <label for="base">API Base URL</label>
+          <input id="base" type="url" required placeholder="https://api.openai.com/v1" autocomplete="off">
+          <small>请求路径将自动追加 /chat/completions</small>
+          <label for="key">API Key</label>
+          <input id="key" type="password" autocomplete="new-password" placeholder="输入 API Key">
+          <label for="model">Model</label>
+          <input id="model" required placeholder="例如 gpt-4.1-mini" autocomplete="off">
+          <div class="actions"><button type="button" id="test" class="outline">测试连接</button><button class="primary">保存设置</button></div>
+          <div id="feedback" role="status"></div>
+        </form>
+        <form class="card" id="qwenForm">
+          <div class="row"><h2><i data-icon="mic"></i>千问配音（可选）</h2><span class="state" id="qwenState">未配置</span></div>
+          <p>启用千问音色。Edge 音色免费，无需填写。</p>
+          <label for="qwenKey">千问 API Key</label>
+          <input id="qwenKey" type="password" required autocomplete="new-password" placeholder="输入 API Key">
+          <small>仅支持华北 2（北京）地域的 Key</small>
+          <p class="price">qwen-audio-3.1-tts-plus 约 ¥1.4 每万字符，一个汉字计 2 个字符。</p>
+          <div class="actions"><button class="primary">验证并保存</button></div>
+          <div id="qwenFeedback" role="status"></div>
+        </form>
+      </div>
+      <p class="privacy">生成时，文案将发给所选模型和配音服务（Microsoft Edge 或千问），请仅连接你信任的接口。密钥由 Windows 加密保存在本机，保存后不会回传。</p>
     </section>
     <section id="library" hidden>
       <div class="row"><h1>作品库</h1><a class="primary" href="/"><i data-icon="studio"></i>新建视频</a></div>

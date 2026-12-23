@@ -100,18 +100,24 @@ video{width:100%;height:100%;display:block;cursor:pointer;object-fit:contain}
 progress{accent-color:var(--brand)}
 #actions{margin-top:14px}
 #actions>*{flex:1;font-size:13px;padding:0 5px}
-#settings{max-width:600px;margin:auto}
+#settings{max-width:1000px;margin:auto}
 .back{margin-bottom:20px;color:#626276}
 h1{font-size:24px}
+#settings h1{margin-bottom:16px}
+.panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+#settings form{display:flex;flex-direction:column}
 #settings form p,small,.empty{color:#797c90}
 #settings form p{margin-top:6px}
 #settings label{display:block;margin:24px 0 8px;font-weight:600}
-#settings input{width:100%;height:46px;padding:0 14px}
+#settings input{width:100%;height:46px;padding:0 14px;flex:none}
 small{display:block;margin-top:7px}
-#settings .privacy{font-size:13px;margin:24px 0;background:#f6f6fb;padding:14px;border-radius:9px}
-#settings button{height:44px;flex:1}
-#qwenForm{margin-top:18px}
-#qwenForm button{margin-top:24px}
+.state{font-size:12px;white-space:nowrap;color:#797c90;background:#f1f1f6;border-radius:20px;padding:3px 10px}
+.state:before{content:"●";margin-right:5px;font-size:9px}
+.state.on{color:#24825d;background:#e8f6ef}
+#settings form .price{font-size:13px;margin-top:24px;background:#f6f6fb;padding:14px;border-radius:9px}
+.actions{display:flex;justify-content:flex-end;gap:10px;margin-top:auto;padding-top:24px}
+#settings button{height:44px;min-width:120px}
+#settings .privacy{font-size:13px;color:#797c90;margin-top:16px}
 #settings [role=status]:not(:empty),.error{margin-top:16px;color:#24825d}
 .error,#settings [role=status].error{color:#bc3838}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:13px 20px;border-radius:12px;box-shadow:0 5px 12px #211e3422;background:#292637;color:white;z-index:3}
@@ -146,6 +152,8 @@ small{display:block;margin-top:7px}
 }
 @media(max-width:900px){
   .workspace{grid-template-columns:1fr}
+  #settings{max-width:600px}
+  .panels{grid-template-columns:1fr}
   .wrap{max-width:650px}
   .stage{height:min(68vh,600px);flex:none}
   .brand span{display:none}

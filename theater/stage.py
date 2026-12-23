@@ -6,7 +6,7 @@ from math import pi, sin
 import numpy as np
 import skia
 
-from ink import SANS, face, paint
+from ink import CLOSERS, OPENERS, SANS, face, paint
 from render import title_lines
 from speech import letters, timeline
 
@@ -115,8 +115,8 @@ class Stage:
                 if len(row) >= 4 or ch in "。？！?!\n":
                     clauses.append(row)
                     row = []
-            elif row and ch.strip():
-                row.append((ch, row[-1][1], index))
+            elif ch.strip() and (row or ch in OPENERS):
+                row.append((ch, row[-1][1] if row else float(times[min(index, len(times)-1)]), index))
         clauses.append(row)
         pages = []
 
@@ -124,7 +124,9 @@ class Stage:
             if len(chars) <= limit:
                 return [chars]
             middle = len(chars)/2
-            cuts = [i for i in range(1, len(chars)) if chars[i][2] in breaks] or [int(middle)]
+            cuts = [i for i in range(1, len(chars))
+                    if chars[i][2] in breaks and chars[i][0] not in CLOSERS
+                    and chars[i-1][0] not in OPENERS] or [int(middle)]
             cut = min(cuts, key=lambda i: abs(i-middle))
             return wrap(chars[:cut], limit) + wrap(chars[cut:], limit)
 

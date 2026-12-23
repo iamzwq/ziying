@@ -30,11 +30,35 @@ def spoken(text):
     return [(c, .25*i + .1, .2) for i, c in enumerate(re.findall(r"\w", text))]
 
 
+def spoken_times(text):
+    return [start for _, start, _ in spoken(text)]
+
+
 def shown(screen):
     return "".join(glyph.char for glyph in screen.glyphs)
 
 
 class CaptionTests(unittest.TestCase):
+    def test_markdown_is_removed_but_punctuation_and_plain_symbols_stay(self):
+        source = ("# 第一章\n> - **重点**和*斜体*、`代码`\n---\n1. 看[《道德经》](https://example.com/a_(b))\n"
+                  "![图](a.png)#话题 3*4*5 snake_case_name")
+        self.assertEqual(Script(text=source).text,
+                         "第一章\n重点和斜体、代码\n\n1、看《道德经》\n#话题 3*4*5 snake_case_name")
+        with self.assertRaises(ValueError):
+            Script(text="---\n**。**")
+
+    def test_wrapped_captions_keep_brackets_with_their_words(self):
+        text = "《老子》说在《道德经》的开篇。"
+        words = [(word, i, 1) for i, word in enumerate(["老子", "说", "在", "道德经", "的", "开篇"])]
+        scene = Scene(Plan(), text, words, 6, "paper")
+        lines = {}
+        for glyph in scene.nodes[0].glyphs:
+            lines[glyph.y] = lines.get(glyph.y, "") + glyph.char
+        self.assertEqual(list(lines.values()), ["《老子》说在", "《道德经》的开篇"])
+        stage = theater.Stage.caption_pages(text, spoken_times(text), words)
+        self.assertEqual(["".join(c for c, _ in row) for _, rows in stage for row in rows],
+                         ["《老子》说在", "《道德经》的开篇"])
+
     def test_marks_must_quote_the_script_in_order(self):
         plan = plan_of("精神内耗", "凭空编造", "想得太多", "从行动开始很久", "行", "做得太少", "停止")
         self.assertEqual([TEXT[a:b] for a, b, _ in plan.spans(TEXT)], ["精神内耗", "想得太多", "做得太少"])

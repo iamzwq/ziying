@@ -163,7 +163,7 @@ function preview(work) {
   movie.src = work ? `/api/works/${work.id}/video` : `/static/${style()}.mp4`;
   $('badge').hidden = Boolean(work);
   $('actions').hidden = !work;
-  $('make').querySelector('span').textContent = work ? '重新生成' : '生成视频';
+  $('make').querySelector('span').textContent = '生成视频';
   if (work) {
     $('download').href = movie.src;
     $('download').download = `字映-${work.id.slice(0,8)}.mp4`;

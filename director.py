@@ -6,11 +6,35 @@ from urllib.parse import urlsplit
 
 import httpx
 import win32crypt
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 
 class ProductionError(Exception):
     """Safe to show in the studio."""
+
+
+MARKDOWN = [
+    # code fences, horizontal rules and table separators take the whole line
+    (r"^[ \t]*(?:```|~~~).*$", ""),
+    (r"^[ \t]*([-*_=])(?:[ \t]*\1){2,}[ \t\r]*$", ""),
+    (r"^[ \t|:]*-{3,}[ \t|:\-]*\r?$", ""),
+    # heading, quote, bullet and task markers; numbering is content and stays
+    (r"^[ \t]*(?:(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?)[ \t]*)+", ""),
+    (r"^[ \t]*(\d{1,3})\.[ \t]+", r"\1、"),
+    (r"!\[[^\]\n]*\]\([^)\n]*\)", ""),
+    (r"\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)", r"\1"),
+    (r"`+([^`\n]+)`+", r"\1"),
+    (r"(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1", r"\2"),
+    # single * or _ around a phrase, but not in 3*4*5 or snake_case
+    (r"(?<![A-Za-z0-9*_])([*_])(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![A-Za-z0-9*_])", r"\2"),
+]
+
+
+def plain_text(text: str) -> str:
+    """Drop Markdown syntax so it is neither narrated nor shown."""
+    for pattern, replacement in MARKDOWN:
+        text = re.sub(pattern, replacement, text, flags=re.MULTILINE)
+    return text
 
 
 class Script(BaseModel):
@@ -21,6 +45,11 @@ class Script(BaseModel):
     style: Literal["paper", "chalk", "print", "theater"] = "paper"
     ai: bool = True
     title: str = Field(default="", max_length=20)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def without_markdown(cls, value):
+        return plain_text(value) if isinstance(value, str) else value
 
 
 class Settings(BaseModel):

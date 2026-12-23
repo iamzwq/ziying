@@ -10,7 +10,7 @@ import numpy as np
 import skia
 
 from director import Plan, ProductionError
-from ink import annotation, curve, face, paint, star, text
+from ink import CLOSERS, OPENERS, annotation, curve, face, paint, star, text
 from speech import letters, timeline
 
 FPS = 30
@@ -30,7 +30,6 @@ THEMES = {
 FALLBACK_FONT = "NotoSansSC-Bold.otf"
 BREAKS = "，。！？；：,.!?;:\n"
 SENTENCE_ENDS = "。！？；.!?;\n"
-CLOSERS = "”’」』）】》"
 
 
 def ease(v):
@@ -97,7 +96,8 @@ def wrap(chars, boundaries, spans):
     if len(chars) <= LINE_CHARS:
         return [chars]
     cuts = [i for i in range(1, len(chars))
-            if chars[i][2] in boundaries and chars[i][0] not in CLOSERS
+            if (chars[i][2] in boundaries or chars[i][0] in OPENERS)
+            and chars[i][0] not in CLOSERS and chars[i-1][0] not in OPENERS
             and not any(a < chars[i][2] < b for a, b, _ in spans)]
     cut = min(cuts or [len(chars)//2], key=lambda i: abs(i - len(chars)/2))
     return wrap(chars[:cut], boundaries, spans) + wrap(chars[cut:], boundaries, spans)

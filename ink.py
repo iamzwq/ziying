@@ -9,6 +9,9 @@ from director import ProductionError
 # Open fonts shipped with the project (SIL OFL), so every machine renders the same.
 FONT_DIR = Path(__file__).resolve().parent / "fonts"
 SANS = "NotoSansSC-Bold.otf"
+# Captions must not end a line with an opening mark or start one with a closing mark.
+OPENERS = "“‘「『（【《"
+CLOSERS = "”’」』）】》"
 
 
 @lru_cache

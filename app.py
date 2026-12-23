@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -16,11 +17,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from director import ProductionError, Script, Settings, direct, headline, rehearsal
+from director import QWEN_VOICES, ProductionError, Script, Settings, direct, headline, rehearsal
 from render import Scene, render
-from speech import speak
+import speech
+from speech import load_qwen_key, save_qwen_key, speak
 import theater
 
 ROOT = Path(__file__).resolve().parent
@@ -31,8 +34,13 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 lock = threading.Lock()
 settings_lock = threading.Lock()
+sample_lock = threading.Lock()
 active = None
 log = logging.getLogger("uvicorn.error")
+
+
+class QwenKey(BaseModel):
+    key: str = Field(min_length=1, max_length=512, pattern=r"^[!-~]+$")
 
 
 def error(message, status=400):
@@ -57,6 +65,8 @@ async def local_only(request: Request, call_next):
 
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
+    if request.url.path == "/api/settings/qwen":
+        return error("请填写有效的千问 API Key。")
     if request.url.path.startswith("/api/settings"):
         return error("请填写有效模型名和 HTTPS 接口地址（本机支持 HTTP），检查密钥格式。")
     return error("请检查文案与参数，文案需包含文字或数字。")
@@ -86,6 +96,34 @@ def save_settings(config: Settings):
     with settings_lock:
         config.with_key(Settings.load(CONFIG)).save(CONFIG)
     return get_settings()
+
+
+@app.get("/api/settings/qwen")
+def get_qwen():
+    return {"configured": load_qwen_key() is not None}
+
+
+@app.post("/api/settings/qwen")
+def save_qwen(config: QwenKey):
+    key = config.key
+    # Synthesizing two characters proves the key works before it replaces the saved one.
+    with tempfile.TemporaryDirectory() as folder:
+        speak(Script(text="你好", voice=QWEN_VOICES[0], ai=False), Path(folder) / "test.mp3", key)
+    save_qwen_key(key)
+    return get_qwen()
+
+
+@app.get("/api/voices/{voice}/sample")
+def voice_sample(voice: str):
+    if voice not in QWEN_VOICES:
+        return error("没有这个音色的试听。", 404)
+    sample = speech.QWEN_KEY.with_name(f"sample-{voice}.mp3")
+    with sample_lock:
+        if not sample.is_file():
+            temp = sample.with_name(f"sample-{voice}.tmp.mp3")
+            speak(Script(text="你好，听听我的声音，让文字动起来。", voice=voice, ai=False), temp)
+            temp.replace(sample)
+    return FileResponse(sample, media_type="audio/mpeg")
 
 
 def update(**fields):
@@ -176,6 +214,8 @@ def generate(script: Script):
     config = Settings.load(CONFIG) if script.ai else None
     if script.ai and not config:
         raise ProductionError("请先在模型设置中配置 AI 导演。")
+    if script.voice in QWEN_VOICES and not load_qwen_key():
+        raise ProductionError("请先在模型设置中填写千问配音 API Key。")
     with lock:
         if active and active["status"] == "running":
             return error("已有视频正在生成，请等待完成。", 409)

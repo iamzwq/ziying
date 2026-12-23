@@ -35,9 +35,9 @@ h2 svg{color:var(--brand);width:21px;height:21px}
 .link{color:var(--brand);font-size:13px}
 .link:hover{text-decoration:underline}
 .link svg,.meta svg,.format svg,.mode svg{width:15px;height:15px}
-.writing,.voice,.cover-title,#settingsForm input{border-radius:11px;border:1px solid #dcdee9;transition:.15s}
+.writing,.voice,.cover-title,#settings input{border-radius:11px;border:1px solid #dcdee9;transition:.15s}
 .writing{margin-top:16px;padding:15px 17px 11px;background:#fcfcfe}
-.writing:focus-within,.voice:focus-within,.cover-title:focus-within,#settingsForm input:focus{border-color:#9e87f7;box-shadow:0 0 0 3px #6843ef0e;outline:none}
+.writing:focus-within,.voice:focus-within,.cover-title:focus-within,#settings input:focus{border-color:#9e87f7;box-shadow:0 0 0 3px #6843ef0e;outline:none}
 .cover-title{display:flex;align-items:center;gap:14px;margin-top:12px;padding:0 17px;height:46px;background:#fcfcfe}
 .cover-title span{flex:none;color:#7a7d93;font-size:14px}
 .cover-title input{flex:1;min-width:0;height:100%;border:0;background:none;outline:none}
@@ -103,15 +103,17 @@ progress{accent-color:var(--brand)}
 #settings{max-width:600px;margin:auto}
 .back{margin-bottom:20px;color:#626276}
 h1{font-size:24px}
-#settingsForm p,small,.empty{color:#797c90}
-#settingsForm p{margin-top:6px}
-#settingsForm label{display:block;margin:24px 0 8px;font-weight:600}
-#settingsForm input{width:100%;height:46px;padding:0 14px}
+#settings form p,small,.empty{color:#797c90}
+#settings form p{margin-top:6px}
+#settings label{display:block;margin:24px 0 8px;font-weight:600}
+#settings input{width:100%;height:46px;padding:0 14px}
 small{display:block;margin-top:7px}
-#settingsForm .privacy{font-size:13px;margin:24px 0;background:#f6f6fb;padding:14px;border-radius:9px}
-#settingsForm button{height:44px;flex:1}
-#feedback:not(:empty),.error{margin-top:16px;color:#24825d}
-.error,#feedback.error{color:#bc3838}
+#settings .privacy{font-size:13px;margin:24px 0;background:#f6f6fb;padding:14px;border-radius:9px}
+#settings button{height:44px;flex:1}
+#qwenForm{margin-top:18px}
+#qwenForm button{margin-top:24px}
+#settings [role=status]:not(:empty),.error{margin-top:16px;color:#24825d}
+.error,#settings [role=status].error{color:#bc3838}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:13px 20px;border-radius:12px;box-shadow:0 5px 12px #211e3422;background:#292637;color:white;z-index:3}
 #works{margin-top:24px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
 .work{display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:17px;text-align:left}
@@ -166,5 +168,5 @@ small{display:block;margin-top:7px}
   #actions>*{font-size:12px}
   textarea{font-size:15px}
   .screen{height:auto;width:min(90%,30vh)}
-  #settingsForm{padding:20px}
+  #settings form{padding:20px}
 }

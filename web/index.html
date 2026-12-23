@@ -41,10 +41,18 @@
                 <div class="voice">
                   <i data-icon="wave"></i>
                   <select id="voice">
-                    <option value="Xiaoxiao">晓晓 · 温柔女声</option>
-                    <option value="Yunxi" selected>云希 · 活力男声</option>
-                    <option value="Xiaoyi">晓伊 · 甜美女声</option>
-                    <option value="Yunjian">云健 · 沉稳男声</option>
+                    <optgroup label="Edge · 免费">
+                      <option value="Xiaoxiao">晓晓 · 温柔女声</option>
+                      <option value="Yunxi" selected>云希 · 活力男声</option>
+                      <option value="Xiaoyi">晓伊 · 甜美女声</option>
+                      <option value="Yunjian">云健 · 沉稳男声</option>
+                    </optgroup>
+                    <optgroup label="千问 · 按字计费">
+                      <option value="longanlingxin_v3.1">龙安灵心 · 女声</option>
+                      <option value="xunanchuan_v3.1">许南川 · 男声</option>
+                      <option value="longanhuan_v3.1">龙安欢 · 女声</option>
+                      <option value="longanfengyue_v3.1">龙安风悦 · 女声</option>
+                    </optgroup>
                   </select>
                   <i data-icon="down"></i>
                   <button type="button" id="listen" title="试听音色" aria-label="试听音色"><i data-icon="volume"></i></button>
@@ -113,9 +121,18 @@
         <small>密钥由 Windows 加密保存在本机服务端，保存后不会回传。</small>
         <label for="model">Model</label>
         <input id="model" required placeholder="例如 gpt-4.1-mini" autocomplete="off">
-        <p class="privacy">生成时，文案将发给所选模型和 Microsoft Edge 配音服务。请仅连接你信任的接口。</p>
+        <p class="privacy">生成时，文案将发给所选模型和所选配音服务（Microsoft Edge 或千问）。请仅连接你信任的接口。</p>
         <div class="row"><button type="button" id="test" class="outline">测试连接</button><button class="primary">保存设置</button></div>
         <div id="feedback" role="status"></div>
+      </form>
+      <form class="card" id="qwenForm">
+        <h1>千问配音（可选）</h1>
+        <p>使用 qwen-audio-3.1-tts-plus 音色时需要，约 ¥1.4 每万字符（一个汉字计 2 个字符）。Edge 音色无需填写。</p>
+        <label for="qwenKey">千问 API Key</label>
+        <input id="qwenKey" type="password" required autocomplete="new-password" placeholder="输入 API Key">
+        <small>仅支持华北 2（北京）地域的 Key，加密保存在本机。</small>
+        <div class="row"><button class="primary">验证并保存</button></div>
+        <div id="qwenFeedback" role="status"></div>
       </form>
     </section>
     <section id="library" hidden>

@@ -84,6 +84,30 @@ async function settings() {
   }
   $('test').onclick = () => submit(true);
   form.onsubmit = e => { e.preventDefault(); submit(false); };
+
+  const qwen = $('qwenForm');
+  function saved(config) {
+    if (!config.configured) return;
+    $('qwenKey').value = '';
+    $('qwenKey').placeholder = '已加密保存，输入新密钥可替换';
+  }
+  saved(await api('settings/qwen'));
+  qwen.onsubmit = async e => {
+    e.preventDefault();
+    const out = $('qwenFeedback'), data = {key:$('qwenKey').value.trim()};
+    out.className = '';
+    out.textContent = '正在验证…';
+    for (const el of qwen.elements) el.disabled = true;
+    try {
+      saved(await api('settings/qwen', data));
+      out.textContent = '已保存，返回创作台即可选择千问音色。';
+    } catch (err) {
+      out.className = 'error';
+      out.textContent = err.message;
+    } finally {
+      for (const el of qwen.elements) el.disabled = false;
+    }
+  };
 }
 async function library() {
   $('library').hidden = false;
@@ -180,9 +204,10 @@ function player() {
   $('listen').onclick = () => {
     if (!audio.paused) return audio.pause();
     movie.pause();
-    audio.src = `/static/${voice.value}.mp3`;
+    const qwen = voice.value.endsWith('_v3.1');
+    audio.src = qwen ? `/api/voices/${voice.value}/sample` : `/static/${voice.value}.mp3`;
     audio.playbackRate = 1+rate.value/100;
-    audio.play().catch(err => notify(err.message));
+    audio.play().catch(err => notify(qwen ? '试听失败，请检查模型设置中的千问 API Key。' : err.message));
   };
   audio.onplay = () => $('listen').innerHTML = icon('pause');
   audio.onpause = () => $('listen').innerHTML = icon('volume');

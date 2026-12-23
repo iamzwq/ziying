@@ -37,10 +37,14 @@ def plain_text(text: str) -> str:
     return text
 
 
+QWEN_VOICES = ("longanlingxin_v3.1", "xunanchuan_v3.1", "longanhuan_v3.1", "longanfengyue_v3.1")
+
+
 class Script(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     text: str = Field(min_length=1, pattern=r"[\p{L}\p{N}]")
-    voice: Literal["Xiaoxiao", "Yunxi", "Xiaoyi", "Yunjian"] = "Yunxi"
+    voice: Literal["Xiaoxiao", "Yunxi", "Xiaoyi", "Yunjian",
+                   "longanlingxin_v3.1", "xunanchuan_v3.1", "longanhuan_v3.1", "longanfengyue_v3.1"] = "Yunxi"
     rate: int = Field(default=0, ge=-30, le=50)
     style: Literal["paper", "chalk", "print", "theater"] = "paper"
     ai: bool = True

@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -5,7 +6,10 @@ import subprocess
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
+from json import dumps
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -16,6 +20,7 @@ import theater
 from director import Plan, ProductionError, Script, Settings, direct, headline, rehearsal
 from ink import face
 from render import FPS, Scene, render
+from speech import speak
 
 TEXT = ("停止精神内耗，从行动开始。很多时候，困住我们的，不是问题有多难，而是想得太多，做得太少。\n"
         "所以，先迈出第一步。行动，才是最好的答案。")
@@ -58,6 +63,50 @@ class CaptionTests(unittest.TestCase):
         stage = theater.Stage.caption_pages(text, spoken_times(text), words)
         self.assertEqual(["".join(c for c, _ in row) for _, rows in stage for row in rows],
                          ["《老子》说在", "《道德经》的开篇"])
+
+    def test_qwen_narration_times_whole_words_across_requests(self):
+        sent = []
+
+        def stream(method, url, json, **kwargs):
+            sent.append(json["input"])
+            text = json["input"]["text"]
+            syllables = {"老": "[l][ǎo]", "子": "[z][ǐ]"} if "hot_fix" in json["input"] else {}
+            words = [{"text": syllables.get(c, c), "begin_index": i, "begin_time": 100*i, "end_time": 100*i + 100}
+                     for i, c in enumerate(text)]
+            events = [{"output": {"sentence": {"index": 0, "words": words[:2]}}},
+                      {"output": {"sentence": {"index": 0, "words": words},
+                                  "audio": {"data": base64.b64encode(bytes(48000)).decode()}}}]
+            lines = ["data:" + dumps(event) for event in events]
+            return nullcontext(SimpleNamespace(status_code=200, iter_lines=lambda: lines))
+
+        first = "老子在道德经里说。" + "好"*640
+        script = Script(text=first, voice="xunanchuan_v3.1", rate=10)
+        with patch("speech.httpx.stream", stream), patch("speech.subprocess.run"):
+            words, duration = speak(script, Path("unused.mp3"), "test-key")
+        self.assertEqual("".join(part["text"] for part in sent), first)
+        self.assertEqual(duration, len(sent))
+        self.assertEqual(sent[0]["rate"], 1.1)
+        self.assertEqual(sent[0]["hot_fix"], {"pronunciation": [{"老子": "lao3 zi3"}]})
+        self.assertEqual("".join(word for word, *_ in words), first.replace("。", ""))
+        self.assertIn(("老子", 0, .2), [(w, round(s, 2), round(d, 2)) for w, s, d in words])
+        self.assertIn(("道德经", .3, .3), [(w, round(s, 2), round(d, 2)) for w, s, d in words])
+        self.assertGreaterEqual(words[-1][1], len(sent) - 1)
+
+    def test_laozi_is_narrated_as_a_homophone_only_in_classics(self):
+        sent = []
+
+        def narrate(text, *args, **kwargs):
+            sent.append(text)
+            events = [{"type": "audio", "data": b"mp3"},
+                      {"type": "WordBoundary", "text": text[:2], "offset": 0, "duration": 1}]
+            return SimpleNamespace(stream_sync=lambda: events)
+
+        with tempfile.TemporaryDirectory() as root, patch("edge_tts.Communicate", narrate), \
+                patch("speech.subprocess.check_output", return_value=b"1"):
+            for text in ("老子在《道德经》里说。", "老子不干了。"):
+                words, _ = speak(Script(text=text), Path(root) / "voice.mp3")
+                self.assertEqual(words[0][0], "老子")
+        self.assertEqual(sent, ["老紫在《道德经》里说。", "老子不干了。"])
 
     def test_marks_must_quote_the_script_in_order(self):
         plan = plan_of("精神内耗", "凭空编造", "想得太多", "从行动开始很久", "行", "做得太少", "停止")
@@ -246,6 +295,18 @@ class ServiceTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(app.app, base_url="http://localhost",
                                                   headers={"X-Ziying": "studio"}))
         self.config = {"base": "http://localhost:9999/v1", "model": "demo", "key": "test-only-key"}
+
+    def test_qwen_key_is_verified_before_it_is_saved_encrypted(self):
+        url, voice = "/api/settings/qwen", {"text": "你好", "ai": False, "voice": "xunanchuan_v3.1"}
+        with patch("speech.QWEN_KEY", self.root / "qwen.bin"):
+            self.assertIn("千问配音 API Key", self.client.post("/api/jobs", json=voice).json()["error"])
+            self.assertEqual(self.client.post(url, json={"key": "bad key"}).status_code, 400)
+            with patch("app.speak", side_effect=ProductionError("无效")):
+                self.assertEqual(self.client.post(url, json={"key": "sk-wrong"}).status_code, 400)
+            self.assertFalse(self.client.get(url).json()["configured"])
+            with patch("app.speak"):
+                self.assertTrue(self.client.post(url, json={"key": "sk-right"}).json()["configured"])
+            self.assertNotIn(b"sk-right", (self.root / "qwen.bin").read_bytes())
 
     def test_job_without_voice_uses_yunxi(self):
         with patch("app.threading.Thread") as worker:

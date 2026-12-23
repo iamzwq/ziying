@@ -501,6 +501,28 @@ wheels = [
 ]
 
 [[package]]
+name = "rjieba"
+version = "0.2.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/01/242848ea7f0b464a715a1994a967b208cea5c29e536f94176c65790d44a5/rjieba-0.2.2.tar.gz", hash = "sha256:b9a5a354bc54bf939ca61af76270dad83ae4bde2ed8721997210730181bf27e6", size = 11075, upload-time = "2026-10-26T11:24:11.252Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/d5/cd11e17edaa61884331a2098fdd0f80a46b1af9f6c88e82dcb64272d03a1/rjieba-0.2.2-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:952491af08954f742a5625f61c02b9bd9deb153c185dfb44773f2101adfded0d", size = 3580881, upload-time = "2026-10-26T11:23:56.52Z" },
+    { url = "https://files.pythonhosted.org/packages/79/c1/3f8709cb16cbb85a5c620154d860e4c59decb17757cbd1ca95104c8a0f3c/rjieba-0.2.2-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:bb2d95632e0fe5f1f633a7839bb0a20140be86a4c188b77e1ad1e72a569eac37", size = 3562282, upload-time = "2026-10-26T11:23:53.254Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/64/4e02cfd75334b4091039e16c5dd51b7b3678fa84b5ca5594a4d31af9a964/rjieba-0.2.2-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:1600bfffa705808c623a810a2b089177e942c403bb224af1c43222fb384c33c2", size = 3591974, upload-time = "2026-10-26T11:23:31.764Z" },
+    { url = "https://files.pythonhosted.org/packages/83/8a/1d61ca301942af1650709a037af9e68b61d09a02d44e5f46ee5347deba1a/rjieba-0.2.2-cp39-abi3-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:59ee7770253f5a2dd963f8f08729a4ee89a8ca8d55ee1f2d4fdb9ed98a25816c", size = 3582681, upload-time = "2026-10-26T11:23:34.799Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/61/4621a664418b2458cb209486a19c6011969fba54cb214199c40e8341d766/rjieba-0.2.2-cp39-abi3-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:064999650fa5522956f254b064ad6d5176d990708c1e5857822648ac3bddb83b", size = 3732327, upload-time = "2026-10-26T11:23:39.061Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/67/1fb96d4cdc1857442c077876e7b169ee5837a771e9560b20397ead12e086/rjieba-0.2.2-cp39-abi3-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:feedcc72925514cad26b199c3d2cf8d1dc445677eb85f9dd885a83c5235049b3", size = 3660964, upload-time = "2026-10-26T11:23:42.839Z" },
+    { url = "https://files.pythonhosted.org/packages/54/c9/461eb0c49811fa87c34cb88275229ad077504f1e6c9b4a1d41714c87e2f5/rjieba-0.2.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:94b6c4cb6890bd332d3dce587c3de7ea853bd2c76e3548aff48430a340fa4eac", size = 3669561, upload-time = "2026-10-26T11:23:49.863Z" },
+    { url = "https://files.pythonhosted.org/packages/82/04/12c021011ca96f0b7894afa9de14bb6ac3e542759ee19afce0d581c835e7/rjieba-0.2.2-cp39-abi3-manylinux_2_5_i686.manylinux1_i686.whl", hash = "sha256:0aeee20072786fd9d036061501a2e2b3c82f6401f9d541d2cde38b5fbf57eca4", size = 3691183, upload-time = "2026-10-26T11:23:46.225Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/42/ed575b714e8e0cabf6b5afd3a716d1f35ece2d72daa2ff2d18a8b9a7da06/rjieba-0.2.2-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:30e7447c6fc79e8ae24686dd37b2d363c49891c1a0db57ec39756f6ef02b42a2", size = 3796609, upload-time = "2026-10-26T11:23:59.867Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/fe/50b7e7dfe961038047c1262d31b3d868825aba97825ed28806de182592fa/rjieba-0.2.2-cp39-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:91862b74901ee461c92ba16acc8a0beef587ca4fb954077470acd3eb63804861", size = 3870126, upload-time = "2026-10-26T11:24:03.075Z" },
+    { url = "https://files.pythonhosted.org/packages/93/1a/5133515674196f6e0c4f29514bbbffed6e9ab4714a6786dd18c665b8ae3b/rjieba-0.2.2-cp39-abi3-musllinux_1_2_i686.whl", hash = "sha256:47fd25ed566343456f808f525bd3f64b8e605f2c1b7689689fe40bece33d8633", size = 3899092, upload-time = "2026-10-26T11:24:06.877Z" },
+    { url = "https://files.pythonhosted.org/packages/42/99/7af17a5c88602e44986ad21ce29fde87cee23d82fd3127e3d94c8d7fa5da/rjieba-0.2.2-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:0f4cd9dbd4d25da5e826703c8abf48c749cdf2abfb2af792948caa8048c9e00f", size = 3866311, upload-time = "2026-10-26T11:24:10.113Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/a9/3e45b676a2df66a9d2439572dc275022bdde5048e9d75d7b9bcd24bede29/rjieba-0.2.2-cp39-abi3-win32.whl", hash = "sha256:26a2a9c5df67527a40c77e65bf2bcf24185e163471b77943a2a8cc987c910bf3", size = 3460848, upload-time = "2026-10-26T11:24:17.531Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/3b/b7c4f313f09d2ad3bec5dba8ab0404e4fda857f9faa69a89350b093b1c5a/rjieba-0.2.2-cp39-abi3-win_amd64.whl", hash = "sha256:40841a5e41d5f22bbf2ea252b82934c237101e28c44bcf19b1b2368f8568e1bb", size = 3487825, upload-time = "2026-10-26T11:24:14.256Z" },
+]
+
+[[package]]
 name = "skia-python"
 version = "144.1"
 source = { registry = "https://pypi.org/simple" }
@@ -637,6 +659,7 @@ dependencies = [
     { name = "httpx" },
     { name = "numpy" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
+    { name = "rjieba" },
     { name = "skia-python" },
     { name = "uvicorn" },
 ]
@@ -648,6 +671,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "numpy", specifier = ">=2,<3" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=308" },
+    { name = "rjieba", specifier = ">=0.2.2" },
     { name = "skia-python", specifier = ">=138" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
